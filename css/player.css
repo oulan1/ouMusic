@@ -1379,8 +1379,8 @@
 
 /* Wave pulsating circle */
 .wave-visualizer-container {
-  width: clamp(140px, 22dvh, 255px);
-  height: clamp(140px, 22dvh, 255px);
+  width: clamp(190px, 28dvh, 275px);
+  height: clamp(190px, 28dvh, 275px);
   max-width: 72vw;
   max-height: 72vw;
   aspect-ratio: 1 / 1;

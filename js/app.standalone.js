@@ -4933,9 +4933,9 @@
         lastWaveFpsTime = now || 0;
 
         // Mobile performance throttling:
-        // Do not draw when home screen is hidden, or player/lyrics overlay is open, or tab is hidden
-        const homeScreen = document.getElementById('screen-home');
-        if (!homeScreen || !homeScreen.classList.contains('active') || document.hidden) {
+        // Do not draw when wave screen is hidden, or player/lyrics overlay is open, or tab is hidden
+        const waveScreen = document.getElementById('screen-wave');
+        if (!waveScreen || !waveScreen.classList.contains('active') || document.hidden) {
           return;
         }
         const fsPlayer = document.getElementById('fullscreen-player');
