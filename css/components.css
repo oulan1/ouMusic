@@ -823,8 +823,8 @@
   top: 35%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 380px;
-  height: 380px;
+  width: 460px;
+  height: 460px;
   border-radius: 50%;
   background: radial-gradient(circle, color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent) 0%, color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent) 40%, transparent 75%);
   pointer-events: none;
@@ -1589,10 +1589,10 @@
 /* Modern Wave Visualizer Center Morph Play & Gestures */
 .wave-visualizer-container {
   position: relative;
-  width: clamp(190px, 28dvh, 275px) !important;
-  height: clamp(190px, 28dvh, 275px) !important;
-  max-width: 72vw;
-  max-height: 72vw;
+  width: clamp(235px, 38dvh, 360px) !important;
+  height: clamp(235px, 38dvh, 360px) !important;
+  max-width: 82vw;
+  max-height: 82vw;
   aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
@@ -1607,10 +1607,10 @@
 
 @media (max-width: 860px) {
   .wave-visualizer-container {
-    width: clamp(148px, 22dvh, 215px) !important;
-    height: clamp(148px, 22dvh, 215px) !important;
-    max-width: 62vw;
-    max-height: 62vw;
+    width: clamp(190px, 30dvh, 275px) !important;
+    height: clamp(190px, 30dvh, 275px) !important;
+    max-width: 74vw;
+    max-height: 74vw;
     margin: 2px auto !important;
     touch-action: none !important;
   }

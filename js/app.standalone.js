@@ -3860,28 +3860,35 @@
     }
     requestAnimationFrame(smoothScrubberTick);
 
-    // Interactive Mini-Player Scrubber: immediate seek on press, white right-edge tip, never opens fullscreen on release
+    // Interactive Mini-Player Scrubber: highlight at current track timing on press, scrub relatively left/right, white right-edge tip, never opens fullscreen on release
     const miniProgContainer = document.getElementById('mini-progress-container');
     if (miniProgContainer) {
       let isMiniDragging = false;
       let pendingMiniSeekPct = null;
+      let dragStartX = 0;
+      let dragStartPct = 0;
+      let hasMovedDuringDrag = false;
 
-      const calcMiniPct = (clientX) => {
-        const rect = miniProgContainer.getBoundingClientRect();
-        if (rect.width <= 0) return 0;
-        return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const getCurrentMiniPct = () => {
+        if (!engine.audioElement) return 0;
+        const dur = (!isNaN(engine.audioElement.duration) && engine.audioElement.duration > 0)
+          ? engine.audioElement.duration
+          : ((currentTrack && currentTrack.duration) ? currentTrack.duration : 0);
+        const cur = engine.audioElement.currentTime || 0;
+        return dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
       };
 
       const updateMiniVisual = (pct) => {
-        const pctStr = (pct * 100) + '%';
+        const clamped = Math.max(0, Math.min(1, pct));
+        const pctStr = (clamped * 100) + '%';
         if (miniProgress) miniProgress.style.width = pctStr;
         miniProgContainer.style.setProperty('--mini-progress-x', pctStr);
         if (scrubber) {
-          scrubber.value = pct * 100;
+          scrubber.value = clamped * 100;
           scrubber.style.setProperty('--range-progress', pctStr);
         }
         if (curTimeEl && engine.audioElement && engine.audioElement.duration) {
-          curTimeEl.textContent = formatSec(pct * engine.audioElement.duration);
+          curTimeEl.textContent = formatSec(clamped * engine.audioElement.duration);
         }
       };
 
@@ -3892,7 +3899,7 @@
           : ((currentTrack && currentTrack.duration) ? currentTrack.duration : 0);
         if (dur > 0) {
           miniSeekLockUntil = Date.now() + 900;
-          engine.seek(pct * dur);
+          engine.seek(Math.max(0, Math.min(1, pct)) * dur);
           syncMediaSessionPosition(true);
         }
       };
@@ -3913,28 +3920,39 @@
         if (e.pointerType === 'mouse' && e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
-        window._suppressMiniExpandUntil = Date.now() + 650;
+        window._suppressMiniExpandUntil = Date.now() + 700;
 
+        const startPct = getCurrentMiniPct();
         isMiniDragging = true;
         isScrubberDragging = true;
-        miniSeekLockUntil = Date.now() + 900;
+        dragStartX = e.clientX;
+        dragStartPct = startPct;
+        pendingMiniSeekPct = startPct;
+        hasMovedDuringDrag = false;
         miniProgContainer.classList.add('dragging');
         try { miniProgContainer.setPointerCapture(e.pointerId); } catch(err) {}
 
-        const pct = calcMiniPct(e.clientX);
-        pendingMiniSeekPct = pct;
-        updateMiniVisual(pct);
-        commitMiniSeek(pct);
+        // Keep slider highlighted at the current track position on press (no jump to pointer X)
+        updateMiniVisual(startPct);
       });
 
       miniProgContainer.addEventListener('pointermove', (e) => {
         if (!isMiniDragging) return;
         e.stopPropagation();
         e.preventDefault();
-        window._suppressMiniExpandUntil = Date.now() + 600;
-        const pct = calcMiniPct(e.clientX);
-        pendingMiniSeekPct = pct;
-        updateMiniVisual(pct);
+        window._suppressMiniExpandUntil = Date.now() + 700;
+
+        const dx = e.clientX - dragStartX;
+        if (!hasMovedDuringDrag && Math.abs(dx) >= 3) {
+          hasMovedDuringDrag = true;
+        }
+        if (!hasMovedDuringDrag) return;
+
+        const rect = miniProgContainer.getBoundingClientRect();
+        const deltaPct = rect.width > 0 ? (dx / rect.width) : 0;
+        const nextPct = Math.max(0, Math.min(1, dragStartPct + deltaPct));
+        pendingMiniSeekPct = nextPct;
+        updateMiniVisual(nextPct);
       });
 
       const finishMiniDrag = (e) => {
@@ -3949,10 +3967,11 @@
         miniProgContainer.classList.remove('dragging');
         try { if (e && e.pointerId) miniProgContainer.releasePointerCapture(e.pointerId); } catch(err) {}
 
-        if (pendingMiniSeekPct !== null) {
+        if (hasMovedDuringDrag && pendingMiniSeekPct !== null) {
           updateMiniVisual(pendingMiniSeekPct);
           commitMiniSeek(pendingMiniSeekPct);
         }
+        hasMovedDuringDrag = false;
         pendingMiniSeekPct = null;
       };
 
@@ -4995,7 +5014,7 @@
         angle += 0.016 + smoothBass * 0.032;
         const idlePulse = Math.sin(angle * 1.8) * 3.5;
         const isDesktop = window.innerWidth >= 860;
-        const baseRadius = (isDesktop ? 128 : 104) + idlePulse + smoothBass * 44;
+        const baseRadius = (isDesktop ? 148 : 122) + idlePulse + smoothBass * 44;
 
         ctx.save();
 
