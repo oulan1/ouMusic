@@ -494,6 +494,34 @@ html, body {
   scroll-behavior: smooth;
 }
 
+.screens-container.wave-screen-active {
+  overflow-y: hidden !important;
+  padding-bottom: 0 !important;
+  background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent) 0%, color-mix(in srgb, var(--md-sys-color-primary) 6%, transparent) 45%, rgba(18, 18, 24, 0) 75%) !important;
+}
+
+[data-theme="light"] .screens-container.wave-screen-active {
+  background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent) 0%, color-mix(in srgb, var(--md-sys-color-primary) 5%, transparent) 45%, transparent 75%) !important;
+}
+
+#screen-wave.active {
+  height: 100%;
+  padding: 8px 14px calc(var(--nav-capsule-height, 64px) + var(--mini-player-height, 64px) + 28px) 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden !important;
+  box-sizing: border-box;
+}
+
+@media (min-width: 900px) {
+  #screen-wave.active {
+    height: 100%;
+    padding: 10px 24px calc(var(--mini-player-height, 72px) + 34px) 24px;
+  }
+}
+
 .screen {
   display: none;
   padding: 20px 16px;
@@ -2170,7 +2198,8 @@ html, body {
 }
 
 [data-liquid-glass="true"] .mini-player-progress-container::after {
-  z-index: 40 !important;
+  display: none !important;
+  content: none !important;
 }
 
 /* Smooth Tab & Category Content Transitions */

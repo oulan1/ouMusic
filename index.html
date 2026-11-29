@@ -31,10 +31,10 @@
   <link rel="icon" type="image/png" href="assets/oumusic.png">
 
   <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=2.7.45">
-  <link rel="stylesheet" href="css/main.css?v=2.7.45">
-  <link rel="stylesheet" href="css/components.css?v=2.7.45">
-  <link rel="stylesheet" href="css/player.css?v=2.7.45">
+  <link rel="stylesheet" href="css/tokens.css?v=2.7.47">
+  <link rel="stylesheet" href="css/main.css?v=2.7.47">
+  <link rel="stylesheet" href="css/components.css?v=2.7.47">
+  <link rel="stylesheet" href="css/player.css?v=2.7.47">
 
   <!-- Local JSZip bundle for 100% offline & fast .oump3/.oulist packaging, with CDN fallback -->
   <script src="js/vendor/jszip.min.js"></script>
@@ -45,7 +45,7 @@
   </script>
 
   <!-- ybouane/liquidglass WebGL Engine: Local bundle with jsdelivr CDN fallback -->
-  <script src="js/vendor/liquidglass.js?v=2.7.45"></script>
+  <script src="js/vendor/liquidglass.js?v=2.7.47"></script>
   <script>
     if (typeof window.LiquidGlass === 'undefined') {
       document.write('<script type="module">import { LiquidGlass, DEFAULTS } from "https://cdn.jsdelivr.net/npm/@ybouane/liquidglass/dist/index.js"; window.LiquidGlass = LiquidGlass; window.LiquidGlassDefaults = DEFAULTS;<\/script>');
@@ -382,8 +382,8 @@
       <!-- Scrollable Screens Container -->
       <div class="screens-container" id="screens-container">
         <!-- SCREEN 1: HOME -->
-        <section class="screen active" id="screen-home">
-          <!-- SECTION: МОЯ ВОЛНА (Authentic Captivating Style on Home) -->
+        <!-- SCREEN 1: МОЯ ВОЛНА (Default Immersive Landing Screen, zero scroll) -->
+        <section class="screen active" id="screen-wave">
           <div class="wave-home-section" id="wave-home-section">
             <div class="wave-ambient-glow" id="wave-ambient-glow"></div>
 
@@ -433,32 +433,37 @@
             </div>
 
             <!-- Single Theme Selector Button -->
-            <div style="display: flex; justify-content: center; margin-top: 14px;">
-              <button class="btn btn-tonal" id="wave-theme-picker-btn" type="button" style="padding: 10px 22px; font-weight: 750; font-size: 0.92rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #FFF; backdrop-filter: blur(12px); cursor: pointer;">
-                <svg class="svg-icon" style="width: 18px; height: 18px; fill: var(--md-sys-color-primary);"><use href="#icon-sparkles"></use></svg>
+            <div class="wave-theme-btn-wrap">
+              <button class="btn btn-tonal" id="wave-theme-picker-btn" type="button" style="padding: 9px 20px; font-weight: 750; font-size: 0.9rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #FFF; backdrop-filter: blur(12px); cursor: pointer;">
+                <svg class="svg-icon" style="width: 17px; height: 17px; fill: var(--md-sys-color-primary);"><use href="#icon-sparkles"></use></svg>
                 <span id="wave-active-theme-label">Выбор темы</span>
                 <svg class="svg-icon" style="width: 14px; height: 14px; opacity: 0.7;"><use href="#icon-chevron-down"></use></svg>
               </button>
             </div>
-          </div> <!-- END OF WAVE-HOME-SECTION -->
+          </div>
+        </section>
 
+        <!-- SCREEN 2: ГЛАВНАЯ (Каталог: Треки и Плейлисты с ленивой загрузкой) -->
+        <section class="screen" id="screen-home">
           <!-- Search Category Tabs (Shown while search input has text, Artists active by default) -->
-          <div class="search-category-tabs" id="search-category-tabs" style="display: none; justify-content: center; gap: 10px; margin: 20px 0 20px 0;">
+          <div class="search-category-tabs" id="search-category-tabs" style="display: none; justify-content: center; gap: 10px; margin: 6px 0 18px 0;">
             <button class="search-tab-pill active" data-tab="artists" type="button">Артисты</button>
             <button class="search-tab-pill" data-tab="tracks" type="button">Треки</button>
             <button class="search-tab-pill" data-tab="playlists" type="button">Плейлисты</button>
           </div>
 
-          <!-- Home Switch Tabs: Треки / Плейлисты (Under Wave, Outside of its container) -->
-          <div class="home-tab-capsule-row" id="home-normal-tabs-row" style="display: flex; justify-content: center; gap: 10px; margin: 26px 0 20px 0;">
-            <button class="chip active home-tab-pill" id="home-tab-music-btn" style="padding: 10px 22px; font-weight: 750; font-size: 0.95rem; border-radius: 9999px; display: flex; align-items: center; gap: 8px; cursor: pointer;">
-              <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-music"></use></svg>
-              <span>Треки</span>
-            </button>
-            <button class="chip home-tab-pill" id="home-tab-playlists-btn" style="padding: 10px 22px; font-weight: 750; font-size: 0.95rem; border-radius: 9999px; display: flex; align-items: center; gap: 8px; cursor: pointer;">
-              <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-playlist"></use></svg>
-              <span>Плейлисты</span>
-            </button>
+          <!-- Home Switch Tabs: Треки / Плейлисты (Segmented Capsule) -->
+          <div class="home-segmented-wrap" id="home-normal-tabs-row">
+            <div class="home-segmented-control" role="tablist" aria-label="Раздел каталога">
+              <button class="home-segment-btn active" id="home-tab-music-btn" type="button" role="tab" aria-selected="true">
+                <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-music"></use></svg>
+                <span>Треки</span>
+              </button>
+              <button class="home-segment-btn" id="home-tab-playlists-btn" type="button" role="tab" aria-selected="false">
+                <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-playlist"></use></svg>
+                <span>Плейлисты</span>
+              </button>
+            </div>
           </div>
 
           <!-- CONTAINER 1: Tracks List View -->
@@ -1794,10 +1799,14 @@
         </div>
       </div>
 
-      <!-- Mobile Bottom Navigation Capsule -->
+      <!-- Mobile Bottom Navigation Capsule (4 tabs: Моя Волна, Главная, Библиотека, Профиль) -->
       <nav class="mobile-nav-capsule">
         <div class="mobile-nav-sliding-pill" id="mobile-nav-sliding-pill"></div>
-                <button class="nav-tab active" data-nav="home">
+        <button class="nav-tab active" data-nav="wave">
+          <div class="tab-icon-wrap"><svg class="svg-icon"><use href="#icon-wave"></use></svg></div>
+          <span class="tab-label" data-i18n="wave_title">Моя Волна</span>
+        </button>
+        <button class="nav-tab" data-nav="home">
           <div class="tab-icon-wrap"><svg class="svg-icon"><use href="#icon-home"></use></svg></div>
           <span class="tab-label" data-i18n="nav_home">Главная</span>
         </button>
@@ -2202,28 +2211,28 @@
 
   <!-- MODAL: CANVAS QUOTE CARD GENERATOR (Spotify 1:1 Aesthetic) -->
   <div class="dialog-backdrop" id="quote-card-dialog" style="display: none;">
-    <div class="dialog-card quote-modal-card" style="max-width: 500px; padding: 22px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-        <div class="dialog-title" style="margin: 0; font-size: 1.1rem; font-weight: 700;">Цитата с трека</div>
+    <div class="dialog-card quote-modal-card">
+      <div class="quote-modal-header">
+        <div>
+          <div class="dialog-title" style="margin: 0; font-size: 1.1rem; font-weight: 800; font-family: var(--font-family-ys), sans-serif;">Цитата с трека</div>
+          <div class="quote-modal-sub" id="quote-selected-counter">Выберите от 1 до 5 строк</div>
+        </div>
         <span class="badge-beta" style="background: var(--md-sys-color-primary); color: #FFF; font-weight: 700;">ouMusic Style</span>
       </div>
-      <div class="dialog-content" style="margin-bottom: 10px; font-size: 0.82rem; color: var(--md-sys-color-outline);">
-        Выберите от 1 до 5 строк текста для стильной карточки цитаты:
+
+      <div id="quote-lines-selector" class="quote-lines-scroll"></div>
+
+      <div class="quote-card-preview" id="quote-card-preview-container">
+        <canvas id="quote-render-canvas" class="quote-canvas" width="1080" height="1080"></canvas>
       </div>
 
-      <div id="quote-lines-selector" style="max-height: 130px; overflow-y: auto; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; background: rgba(0,0,0,0.25);"></div>
-
-      <div class="quote-card-preview" id="quote-card-preview-container" style="display: flex; justify-content: center; align-items: center; padding: 4px 0; background: transparent; border: none; box-shadow: none;">
-        <canvas id="quote-render-canvas" class="quote-canvas" width="1080" height="1080" style="width: 100%; max-width: 380px; height: auto; aspect-ratio: 1; border-radius: 28px; box-shadow: 0 20px 50px rgba(0,0,0,0.55);"></canvas>
-      </div>
-
-      <div class="dialog-actions" style="margin-top: 16px; display: flex; gap: 8px;">
-        <button class="btn btn-outlined" id="quote-dialog-close-btn" style="flex: 1; justify-content: center;">Закрыть</button>
-        <button class="btn btn-tonal" id="quote-download-btn" style="flex: 1.2; justify-content: center;">
+      <div class="dialog-actions quote-modal-actions">
+        <button class="btn btn-outlined" id="quote-dialog-close-btn" type="button" style="flex: 0.9; justify-content: center;">Закрыть</button>
+        <button class="btn btn-tonal" id="quote-download-btn" type="button" style="flex: 1.15; justify-content: center;">
           <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-download"></use></svg>
-          <span>Скачать PNG</span>
+          <span>Скачать</span>
         </button>
-        <button class="btn btn-primary" id="quote-share-btn" style="flex: 1.2; justify-content: center;">
+        <button class="btn btn-primary" id="quote-share-btn" type="button" style="flex: 1.25; justify-content: center;">
           <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-share"></use></svg>
           <span>Поделиться</span>
         </button>
@@ -2941,9 +2950,9 @@
   <!-- Universal Standalone Script: runs on file://, http:// and https:// without CORS blocks -->
   <script src="js/vendor/qrcode.min.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
-  <script src="js/core/sync.js?v=2.7.45"></script>
-  <script src="tracks/catalog.js?v=2.7.45"></script>
-  <script src="playlists/playlists.js?v=2.7.45"></script>
-  <script src="js/app.standalone.js?v=2.7.45"></script>
+  <script src="js/core/sync.js?v=2.7.47"></script>
+  <script src="tracks/catalog.js?v=2.7.47"></script>
+  <script src="playlists/playlists.js?v=2.7.47"></script>
+  <script src="js/app.standalone.js?v=2.7.47"></script>
 </body>
 </html>

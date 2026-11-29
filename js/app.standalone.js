@@ -1890,6 +1890,7 @@
     if (!container || !sidebar) return;
 
     const ARC_NAV_ITEMS = [
+      { id: 'wave', label: 'Моя волна', icon: 'icon-wave' },
       { id: 'home', label: 'Главная', icon: 'icon-home' },
       { id: 'library', label: 'Библиотека', icon: 'icon-library' },
       { id: 'studio', label: 'Студия', icon: 'icon-studio' },
@@ -1963,19 +1964,19 @@
     // Mathematical convex arc layout calculation (bulging left-to-right)
     function updateArcLayout() {
       const Y0 = 250; // Vertical center of 500px dome
-      const deltaTheta = 0.46; // radians between adjacent items (~26.4 deg)
+      const deltaTheta = 0.40; // radians between adjacent items
 
       itemElements.forEach((el, idx) => {
-        // Shortest distance on modular circular loop: -2, -1, 0, 1, 2
+        // Shortest distance on modular circular loop
         let diff = ((idx - activeIndex) % N + N) % N;
         if (diff > N / 2) diff -= N;
 
         const angle = diff * deltaTheta;
-        const y = Y0 + 140 * Math.sin(angle);
+        const y = Y0 + 146 * Math.sin(angle);
         const x = 45 - 32 * (1 - Math.cos(angle));
 
         const isActive = diff === 0;
-        const isVisible = Math.abs(diff) <= 2;
+        const isVisible = Math.abs(diff) <= 2.5;
 
         el.classList.toggle('active', isActive);
 
@@ -1984,7 +1985,7 @@
           el.style.pointerEvents = 'none';
           el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y - 22)}px) scale(0.6)`;
         } else {
-          const scale = isActive ? 1.08 : (Math.abs(diff) === 1 ? 0.92 : 0.82);
+          const scale = isActive ? 1.08 : (Math.abs(diff) === 1 ? 0.92 : 0.80);
           const opacity = isActive ? 1 : (Math.abs(diff) === 1 ? 0.85 : 0.55);
           el.style.opacity = `${opacity}`;
           el.style.pointerEvents = 'auto';
@@ -2028,7 +2029,7 @@
     });
 
     const logoBtn = document.getElementById('brand-logo-btn');
-    if (logoBtn) logoBtn.addEventListener('click', () => navigateTo('home'));
+    if (logoBtn) logoBtn.addEventListener('click', () => navigateTo('wave'));
 
     const topStudioBtn = document.getElementById('top-studio-btn');
     if (topStudioBtn) topStudioBtn.addEventListener('click', () => navigateTo('studio'));
@@ -2110,6 +2111,12 @@
       t.classList.toggle('active', t.getAttribute('data-nav') === screenId);
     });
 
+    const screensContainer = document.querySelector('.screens-container');
+    if (screensContainer) {
+      screensContainer.classList.toggle('wave-screen-active', screenId === 'wave');
+      if (screenId === 'wave') screensContainer.scrollTop = 0;
+    }
+
     const target = document.getElementById(`screen-${screenId}`);
     if (target) target.classList.add('active');
     if (screenId === 'settings' && window._resizeEQCanvas) {
@@ -2140,8 +2147,8 @@
 
   function handleHash() {
     const rawHash = window.location.hash.replace(/^#/, '');
-    if (!rawHash || rawHash === 'home') {
-      navigateTo('home', false);
+    if (!rawHash || rawHash === 'wave') {
+      navigateTo('wave', false);
       return;
     }
 
@@ -2155,7 +2162,7 @@
       navigateTo('artist', false);
     } else if (rawHash === 'artist') {
       navigateTo('artist', false);
-    } else if (['home', 'library', 'studio', 'profile', 'settings'].includes(rawHash)) {
+    } else if (['wave', 'home', 'library', 'studio', 'profile', 'settings'].includes(rawHash)) {
       navigateTo(rawHash, false);
     }
   }
@@ -2327,6 +2334,11 @@
     const list = document.getElementById('home-tracks-list');
     if (!list) return;
 
+    if (window._catalogLazyObserver) {
+      try { window._catalogLazyObserver.disconnect(); } catch (e) {}
+      window._catalogLazyObserver = null;
+    }
+
     const isOffline = (navigator.onLine === false);
     const displayTracks = isOffline ? tracks.filter(isTrackOfflineReady) : tracks;
 
@@ -2359,14 +2371,57 @@
       return;
     }
 
-    displayTracks.forEach((t) => {
-      const row = createTrackRow(t, () => {
-        playbackQueue = displayTracks;
-        queueIndex = displayTracks.indexOf(t);
-        playTrack(t);
-      });
-      list.appendChild(row);
-    });
+    const TRACKS_BATCH_SIZE = 18;
+    let renderedCount = 0;
+    const sentinel = document.createElement('div');
+    sentinel.id = 'home-tracks-lazy-sentinel';
+    sentinel.className = 'lazy-feed-sentinel';
+
+    const appendNextBatch = () => {
+      if (renderedCount >= displayTracks.length) return;
+      const nextEnd = Math.min(renderedCount + TRACKS_BATCH_SIZE, displayTracks.length);
+      const frag = document.createDocumentFragment();
+      for (let i = renderedCount; i < nextEnd; i++) {
+        const t = displayTracks[i];
+        const row = createTrackRow(t, () => {
+          playbackQueue = displayTracks;
+          queueIndex = i;
+          playTrack(t);
+        });
+        frag.appendChild(row);
+      }
+      if (sentinel.parentNode === list) {
+        list.insertBefore(frag, sentinel);
+      } else {
+        list.appendChild(frag);
+      }
+      renderedCount = nextEnd;
+
+      if (renderedCount >= displayTracks.length) {
+        if (window._catalogLazyObserver) {
+          try { window._catalogLazyObserver.disconnect(); } catch (e) {}
+          window._catalogLazyObserver = null;
+        }
+        sentinel.remove();
+      } else {
+        sentinel.textContent = `Показано ${renderedCount} из ${displayTracks.length} — прокрутите для загрузки`;
+      }
+    };
+
+    appendNextBatch();
+    if (renderedCount < displayTracks.length) {
+      list.appendChild(sentinel);
+      sentinel.addEventListener('click', appendNextBatch);
+      if (typeof IntersectionObserver !== 'undefined') {
+        const scrollRoot = document.querySelector('.screens-container');
+        window._catalogLazyObserver = new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            appendNextBatch();
+          }
+        }, { root: scrollRoot || null, rootMargin: '250px 0px' });
+        window._catalogLazyObserver.observe(sentinel);
+      }
+    }
   }
 
   async function renderManualTracksFeed() {
@@ -2446,7 +2501,7 @@
 
     row.innerHTML = `
       <div class="track-cover-wrap">
-        <img class="track-cover-img" src="${track.thumbBase64 || 'assets/oumusic.png'}" alt="">
+        <img class="track-cover-img" src="${track.thumbBase64 || 'assets/oumusic.png'}" alt="" loading="lazy" decoding="async">
       </div>
       <div class="track-info">
         <div class="track-title" style="display: flex; align-items: center; gap: 4px;">
@@ -2641,13 +2696,11 @@
 
   function filterTracksFeed(query) {
     const list = document.getElementById('home-tracks-list');
-    const waveSection = document.getElementById('wave-home-section');
     const searchTabs = document.getElementById('search-category-tabs');
     const homeNormalTabs = document.getElementById('home-normal-tabs-row');
     if (!list) return;
 
     if (!query) {
-      if (waveSection) waveSection.style.display = '';
       if (searchTabs) searchTabs.style.display = 'none';
       if (homeNormalTabs) homeNormalTabs.style.display = 'flex';
       currentSearchTab = 'artists';
@@ -2656,15 +2709,24 @@
           btn.classList.toggle('active', btn.getAttribute('data-tab') === 'artists');
         });
       }
-      renderCatalogFeed(catalogTracks);
+      const plBtn = document.getElementById('home-tab-playlists-btn');
+      const tracksContainer = document.getElementById('home-tracks-container');
+      const sharedPlView = document.getElementById('home-shared-playlists-view');
+      if (plBtn && plBtn.classList.contains('active')) {
+        if (tracksContainer) tracksContainer.style.display = 'none';
+        if (sharedPlView) sharedPlView.style.display = 'block';
+      } else {
+        if (tracksContainer) tracksContainer.style.display = 'block';
+        if (sharedPlView) sharedPlView.style.display = 'none';
+        renderCatalogFeed(catalogTracks);
+      }
       return;
     }
 
-    if (waveSection) waveSection.style.display = 'none';
     if (homeNormalTabs) homeNormalTabs.style.display = 'none';
     if (searchTabs) searchTabs.style.display = 'flex';
 
-    // If searching while on another tab, navigate to Home screen
+    // Navigate to catalog/search screen while keeping Wave separate
     const activeScreen = document.querySelector('.screen.active');
     if (activeScreen && activeScreen.id !== 'screen-home' && window.navigateTo) {
       window.navigateTo('home', false);
@@ -3560,7 +3622,13 @@
 
     if (mini && fs) {
       mini.addEventListener('click', (e) => {
-        if (e.target.closest('button')) return;
+        if (
+          e.target.closest('button') ||
+          e.target.closest('#mini-progress-container') ||
+          (window._suppressMiniExpandUntil && Date.now() < window._suppressMiniExpandUntil)
+        ) {
+          return;
+        }
         fs.classList.add('active');
       });
     }
@@ -3746,13 +3814,14 @@
     const durTimeEl = document.getElementById('fs-time-duration');
     const miniProgress = document.getElementById('mini-progress-bar');
     let isScrubberDragging = false;
+    let miniSeekLockUntil = 0;
 
     let lastScrubberTickTime = 0;
     function smoothScrubberTick(now) {
       requestAnimationFrame(smoothScrubberTick);
       if (now && now - lastScrubberTickTime < 14) return;
       lastScrubberTickTime = now || 0;
-      if (isScrubberDragging) return;
+      if (isScrubberDragging || Date.now() < miniSeekLockUntil) return;
 
       if (engine._isSwitchingTrack) {
         if (scrubber) {
@@ -3791,7 +3860,7 @@
     }
     requestAnimationFrame(smoothScrubberTick);
 
-    // Interactive Mini-Player Scrubber (Points 1 & 17 - Smooth dragging, no jumping, pointer capture)
+    // Interactive Mini-Player Scrubber: immediate seek on press, white right-edge tip, never opens fullscreen on release
     const miniProgContainer = document.getElementById('mini-progress-container');
     if (miniProgContainer) {
       let isMiniDragging = false;
@@ -3804,18 +3873,40 @@
       };
 
       const updateMiniVisual = (pct) => {
-        if (miniProgress) miniProgress.style.width = (pct * 100) + '%';
-        miniProgContainer.style.setProperty('--mini-progress-x', (pct * 100) + '%');
+        const pctStr = (pct * 100) + '%';
+        if (miniProgress) miniProgress.style.width = pctStr;
+        miniProgContainer.style.setProperty('--mini-progress-x', pctStr);
+        if (scrubber) {
+          scrubber.value = pct * 100;
+          scrubber.style.setProperty('--range-progress', pctStr);
+        }
+        if (curTimeEl && engine.audioElement && engine.audioElement.duration) {
+          curTimeEl.textContent = formatSec(pct * engine.audioElement.duration);
+        }
       };
 
-      miniProgContainer.addEventListener('pointerdown', (e) => {
-        // Prevent opening fullscreen player when touching the scrubber line
+      const commitMiniSeek = (pct) => {
+        if (pct === null || pct === undefined || !engine.audioElement) return;
+        const dur = (!isNaN(engine.audioElement.duration) && engine.audioElement.duration > 0)
+          ? engine.audioElement.duration
+          : ((currentTrack && currentTrack.duration) ? currentTrack.duration : 0);
+        if (dur > 0) {
+          miniSeekLockUntil = Date.now() + 350;
+          engine.seek(pct * dur);
+          syncMediaSessionPosition(true);
+        }
+      };
+
+      miniProgContainer.addEventListener('click', (e) => {
         e.stopPropagation();
         e.preventDefault();
+        window._suppressMiniExpandUntil = Date.now() + 450;
+      });
 
-        const rect = miniProgContainer.getBoundingClientRect();
-        // Strict Y hit test: only activate if touch is within scrubber boundary
-        if (e.clientY < rect.top - 6 || e.clientY > rect.bottom + 8) return;
+      miniProgContainer.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        window._suppressMiniExpandUntil = Date.now() + 600;
 
         isMiniDragging = true;
         isScrubberDragging = true;
@@ -3825,12 +3916,14 @@
         const pct = calcMiniPct(e.clientX);
         pendingMiniSeekPct = pct;
         updateMiniVisual(pct);
+        commitMiniSeek(pct);
       });
 
       miniProgContainer.addEventListener('pointermove', (e) => {
         if (!isMiniDragging) return;
         e.stopPropagation();
         e.preventDefault();
+        window._suppressMiniExpandUntil = Date.now() + 600;
         const pct = calcMiniPct(e.clientX);
         pendingMiniSeekPct = pct;
         updateMiniVisual(pct);
@@ -3838,16 +3931,19 @@
 
       const finishMiniDrag = (e) => {
         if (!isMiniDragging) return;
-        if (e && e.stopPropagation) e.stopPropagation();
+        if (e) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+        }
+        window._suppressMiniExpandUntil = Date.now() + 550;
         isMiniDragging = false;
         isScrubberDragging = false;
         miniProgContainer.classList.remove('dragging');
         try { if (e && e.pointerId) miniProgContainer.releasePointerCapture(e.pointerId); } catch(err) {}
 
-        if (pendingMiniSeekPct !== null && engine.audioElement && engine.audioElement.duration) {
-          const targetTime = pendingMiniSeekPct * engine.audioElement.duration;
-          engine.seek(targetTime);
-          syncMediaSessionPosition(true);
+        if (pendingMiniSeekPct !== null) {
+          updateMiniVisual(pendingMiniSeekPct);
+          commitMiniSeek(pendingMiniSeekPct);
         }
         pendingMiniSeekPct = null;
       };
@@ -3856,7 +3952,7 @@
       miniProgContainer.addEventListener('pointercancel', finishMiniDrag);
       window.addEventListener('pointerup', (e) => {
         if (isMiniDragging) finishMiniDrag(e);
-      });
+      }, true);
     }
 
     engine.onTimeUpdate = (cur, dur) => {
@@ -6496,7 +6592,9 @@
 
     const showMusic = () => {
       musicBtn?.classList.add('active');
+      musicBtn?.setAttribute('aria-selected', 'true');
       plBtn?.classList.remove('active');
+      plBtn?.setAttribute('aria-selected', 'false');
       if (tracksContainer) {
         tracksContainer.style.display = 'block';
         applyTabTransition(tracksContainer);
@@ -6506,7 +6604,9 @@
 
     const showPlaylists = () => {
       plBtn?.classList.add('active');
+      plBtn?.setAttribute('aria-selected', 'true');
       musicBtn?.classList.remove('active');
+      musicBtn?.setAttribute('aria-selected', 'false');
       if (tracksContainer) tracksContainer.style.display = 'none';
       if (sharedPlView) {
         sharedPlView.style.display = 'block';
@@ -6518,9 +6618,8 @@
     musicBtn?.addEventListener('click', showMusic);
     plBtn?.addEventListener('click', showPlaylists);
 
-    // Initial state: show music tracks
+    // Initial state: show music tracks only (lazy-load playlists when Playlists tab is opened)
     showMusic();
-    renderSharedPlaylists();
     initSearchTabsUI();
 
     document.getElementById('home-import-oulist-btn')?.addEventListener('click', () => {
@@ -6531,6 +6630,11 @@
   async function renderSharedPlaylists() {
     const grid = document.getElementById('home-shared-playlists-grid');
     if (!grid) return;
+
+    if (window._playlistsLazyObserver) {
+      try { window._playlistsLazyObserver.disconnect(); } catch (e) {}
+      window._playlistsLazyObserver = null;
+    }
 
     let sharedList = window.__SHARED_PLAYLISTS__ || [];
     if (sharedList.length === 0) {
@@ -6546,10 +6650,16 @@
       return;
     }
 
-    sharedList.forEach((pl) => {
+    const PL_BATCH_SIZE = 12;
+    let plRendered = 0;
+    const plSentinel = document.createElement('div');
+    plSentinel.className = 'lazy-feed-sentinel';
+    plSentinel.style.gridColumn = '1 / -1';
+
+    const buildPlaylistCard = (pl) => {
       const card = document.createElement('div');
       card.className = 'shared-playlist-card';
-      
+
       let coverSrc = pl.coverBase64;
       if (!coverSrc && Array.isArray(pl.trackIds) && pl.trackIds.length > 0) {
         const firstT = catalogTracks.find(t => t.id === pl.trackIds[0]);
@@ -6559,7 +6669,7 @@
       }
 
       const coverHtml = coverSrc
-        ? `<img src="${coverSrc}" alt="Cover">`
+        ? `<img src="${coverSrc}" alt="Cover" loading="lazy" decoding="async">`
         : `<div class="svg-placeholder-box"><svg class="svg-icon"><use href="#icon-playlist"></use></svg></div>`;
 
       card.innerHTML = `
@@ -6593,8 +6703,48 @@
         }
       });
 
-      grid.appendChild(card);
-    });
+      return card;
+    };
+
+    const appendPlaylistsBatch = () => {
+      if (plRendered >= sharedList.length) return;
+      const nextEnd = Math.min(plRendered + PL_BATCH_SIZE, sharedList.length);
+      const frag = document.createDocumentFragment();
+      for (let i = plRendered; i < nextEnd; i++) {
+        frag.appendChild(buildPlaylistCard(sharedList[i]));
+      }
+      if (plSentinel.parentNode === grid) {
+        grid.insertBefore(frag, plSentinel);
+      } else {
+        grid.appendChild(frag);
+      }
+      plRendered = nextEnd;
+
+      if (plRendered >= sharedList.length) {
+        if (window._playlistsLazyObserver) {
+          try { window._playlistsLazyObserver.disconnect(); } catch (e) {}
+          window._playlistsLazyObserver = null;
+        }
+        plSentinel.remove();
+      } else {
+        plSentinel.textContent = `Показано ${plRendered} из ${sharedList.length} плейлистов — прокрутите для загрузки`;
+      }
+    };
+
+    appendPlaylistsBatch();
+    if (plRendered < sharedList.length) {
+      grid.appendChild(plSentinel);
+      plSentinel.addEventListener('click', appendPlaylistsBatch);
+      if (typeof IntersectionObserver !== 'undefined') {
+        const scrollRoot = document.querySelector('.screens-container');
+        window._playlistsLazyObserver = new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            appendPlaylistsBatch();
+          }
+        }, { root: scrollRoot || null, rootMargin: '250px 0px' });
+        window._playlistsLazyObserver.observe(plSentinel);
+      }
+    }
   }
 
   /* ==========================================================================
@@ -8989,65 +9139,66 @@
     window.selectedQuoteIndices = new Set();
     window.isQuoteSelectionMode = false;
 
+    function updateQuoteCounter() {
+      const counter = document.getElementById('quote-selected-counter');
+      if (counter) {
+        const cnt = window.selectedQuoteIndices.size;
+        counter.textContent = cnt > 0 ? `Выбрано ${cnt} из 5 строк` : 'Выберите от 1 до 5 строк';
+      }
+    }
+
     function populateQuoteLinesSelector() {
       const container = document.getElementById('quote-lines-selector');
       if (!container) return;
       container.innerHTML = '';
+      updateQuoteCounter();
 
       if (!currentParsedLyrics || currentParsedLyrics.length === 0) {
-        container.innerHTML = '<div style="font-size: 0.85rem; color: var(--md-sys-color-outline); padding: 8px;">У этого трека нет текста</div>';
+        container.innerHTML = '<div style="font-size: 0.85rem; color: var(--md-sys-color-outline); padding: 14px; text-align: center;">У этого трека нет текста</div>';
         return;
       }
 
+      const orderedSelected = Array.from(window.selectedQuoteIndices).sort((a, b) => a - b);
+
       currentParsedLyrics.forEach((line, idx) => {
         if (!line.text || !line.text.trim()) return;
-        const label = document.createElement('label');
-        label.className = 'quote-line-item';
-        label.style.display = 'flex';
-        label.style.alignItems = 'center';
-        label.style.gap = '10px';
-        label.style.padding = '8px 12px';
-        label.style.borderRadius = '10px';
-        label.style.cursor = 'pointer';
-        label.style.background = window.selectedQuoteIndices.has(idx) ? 'rgba(139, 92, 246, 0.25)' : 'rgba(255, 255, 255, 0.05)';
-        label.style.border = window.selectedQuoteIndices.has(idx) ? '1px solid var(--md-sys-color-primary)' : '1px solid rgba(255, 255, 255, 0.08)';
-        label.style.transition = 'all 0.2s';
+        const isSelected = window.selectedQuoteIndices.has(idx);
+        const selOrder = isSelected ? (orderedSelected.indexOf(idx) + 1) : 0;
 
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = window.selectedQuoteIndices.has(idx);
-        checkbox.style.accentColor = 'var(--md-sys-color-primary)';
-        checkbox.style.cursor = 'pointer';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `quote-line-item${isSelected ? ' selected' : ''}`;
+        btn.setAttribute('data-quote-idx', String(idx));
+
+        const indicator = document.createElement('span');
+        indicator.className = 'quote-line-indicator';
+        indicator.textContent = isSelected ? String(selOrder) : '';
 
         const span = document.createElement('span');
+        span.className = 'quote-line-text';
         span.textContent = line.text;
-        span.style.fontSize = '0.9rem';
-        span.style.color = '#FFFFFF';
-        span.style.flex = '1';
 
-        checkbox.addEventListener('change', () => {
-          if (checkbox.checked) {
+        btn.addEventListener('click', () => {
+          if (window.selectedQuoteIndices.has(idx)) {
+            window.selectedQuoteIndices.delete(idx);
+          } else {
             if (window.selectedQuoteIndices.size >= 5) {
               alert('Можно выбрать максимум 5 строк для карточки цитаты.');
-              checkbox.checked = false;
               return;
             }
             window.selectedQuoteIndices.add(idx);
-            label.style.background = 'rgba(139, 92, 246, 0.25)';
-            label.style.border = '1px solid var(--md-sys-color-primary)';
-          } else {
-            window.selectedQuoteIndices.delete(idx);
-            label.style.background = 'rgba(255, 255, 255, 0.05)';
-            label.style.border = '1px solid rgba(255, 255, 255, 0.08)';
           }
           const lyricEl = document.querySelector(`.lyric-line[data-index="${idx}"]`);
-          if (lyricEl) lyricEl.classList.toggle('quote-selected', checkbox.checked);
+          if (lyricEl) lyricEl.classList.toggle('quote-selected', window.selectedQuoteIndices.has(idx));
+          const prevScroll = container.scrollTop;
+          populateQuoteLinesSelector();
+          container.scrollTop = prevScroll;
           renderQuoteCanvasPreview();
         });
 
-        label.appendChild(checkbox);
-        label.appendChild(span);
-        container.appendChild(label);
+        btn.appendChild(indicator);
+        btn.appendChild(span);
+        container.appendChild(btn);
       });
     }
 
@@ -10324,37 +10475,51 @@
         ];
       }
 
-      // Large bold lyrics typography matching Spotify reference image exactly
+      // Large bold lyrics typography using Yandex Music font, adaptive sizing so ALL selected lines (up to 5) ALWAYS fit
       ctx.fillStyle = textColor;
-      ctx.font = '800 45px -apple-system, BlinkMacSystemFont, "Montserrat", "Segoe UI", sans-serif';
       ctx.textBaseline = 'alphabetic';
 
       const lineMaxW = cardW - 108;
-      const wrappedLines = [];
-      lines.slice(0, 5).forEach((line) => {
-        const words = line.split(' ');
-        let cur = '';
-        for (let w of words) {
-          const test = cur ? cur + ' ' + w : w;
-          if (ctx.measureText(test).width > lineMaxW) {
-            if (cur) wrappedLines.push(cur);
-            cur = w;
-          } else {
-            cur = test;
+      const availableAreaH = (cardY + cardH - 110) - (covY + covSize + 44);
+      const selectedLines = lines.slice(0, 5);
+
+      let chosenFontSize = 44;
+      let chosenLineHeight = 58;
+      let chosenWrapped = [];
+
+      for (let fs = 44; fs >= 22; fs -= 2) {
+        const lh = Math.round(fs * 1.34);
+        ctx.font = `700 ${fs}px "YSMusic", -apple-system, BlinkMacSystemFont, "Montserrat", "Segoe UI", sans-serif`;
+        const wrapped = [];
+        selectedLines.forEach((line) => {
+          const words = String(line).split(/\s+/).filter(Boolean);
+          let cur = '';
+          for (const w of words) {
+            const test = cur ? cur + ' ' + w : w;
+            if (ctx.measureText(test).width > lineMaxW && cur) {
+              wrapped.push(cur);
+              cur = w;
+            } else {
+              cur = test;
+            }
           }
+          if (cur) wrapped.push(cur);
+        });
+        chosenFontSize = fs;
+        chosenLineHeight = lh;
+        chosenWrapped = wrapped;
+        if (wrapped.length * lh <= availableAreaH) {
+          break;
         }
-        if (cur) wrappedLines.push(cur);
-      });
+      }
 
-      const maxDisplayLines = Math.min(6, wrappedLines.length);
-      const lineHeight = 66;
-      const totalTextH = maxDisplayLines * lineHeight;
-      const availableAreaH = (cardY + cardH - 120) - (covY + covSize + 40);
-      let startY = (covY + covSize + 56) + Math.max(0, (availableAreaH - totalTextH) / 2);
+      ctx.font = `700 ${chosenFontSize}px "YSMusic", -apple-system, BlinkMacSystemFont, "Montserrat", "Segoe UI", sans-serif`;
+      const totalTextH = chosenWrapped.length * chosenLineHeight;
+      let startY = (covY + covSize + 52) + Math.max(0, (availableAreaH - totalTextH) / 2);
 
-      wrappedLines.slice(0, maxDisplayLines).forEach((wl) => {
+      chosenWrapped.forEach((wl) => {
         ctx.fillText(wl, covX, startY);
-        startY += lineHeight;
+        startY += chosenLineHeight;
       });
 
       // Bottom-left official ouMusic Branding Logo + Wordmark (like Spotify in reference image)
@@ -11434,14 +11599,14 @@
       isDragging = true;
       hasMoved = false;
       startX = e.clientX;
-      try { capsule.setPointerCapture(e.pointerId); } catch (_) {}
     }
 
     function onPointerMove(e) {
       if (!isDragging) return;
       const dx = Math.abs(e.clientX - startX);
-      if (dx > 4) {
+      if (dx > 8 && !hasMoved) {
         hasMoved = true;
+        try { capsule.setPointerCapture(e.pointerId); } catch (_) {}
       }
       if (!hasMoved) return;
 

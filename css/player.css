@@ -54,30 +54,26 @@
   transition: none;
 }
 
-.mini-player-progress-container::after {
+.mini-player-progress-bar::after {
   content: '';
   position: absolute;
-  top: 6px;
-  left: var(--mini-progress-x, 0%);
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  border-radius: 0 2px 2px 0;
   background: #FFFFFF;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.95), 0 2px 6px rgba(0, 0, 0, 0.45);
-  transform: translate(-50%, -50%) scale(0);
-  transition: transform 0.15s ease;
-  pointer-events: none;
-  z-index: 30;
+  box-shadow: 0 0 7px rgba(255, 255, 255, 0.95);
 }
-.mini-player-progress-container:hover::after,
-.mini-player-progress-container.dragging::after {
-  transform: translate(-50%, -50%) scale(1);
+
+.mini-player-progress-container::after {
+  display: none !important;
+  content: none !important;
 }
 
 .mini-player-progress-container:hover .mini-player-progress-bar,
 .mini-player-progress-container.dragging .mini-player-progress-bar {
-  height: 4px;
-  background: #FFFFFF;
+  height: 5px;
 }
 
 .mini-cover {
@@ -1123,31 +1119,25 @@
 
   /* Cleaned duplicate mobile rules */
 
-  /* Quote Card Dialog Mobile Responsiveness - No button overflow */
+  /* Quote Card Dialog - Full-Height Locked Block with Internal Scrollable Lyrics */
   #quote-card-dialog .dialog-card {
-    width: calc(100% - 24px) !important;
+    width: calc(100vw - 16px) !important;
     max-width: 100% !important;
+    height: min(94dvh, 780px) !important;
+    max-height: 94dvh !important;
     padding: 16px 14px !important;
-    max-height: 92vh !important;
-    overflow-y: auto !important;
+    overflow: hidden !important;
     box-sizing: border-box !important;
   }
 
-  #quote-card-dialog .dialog-actions {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 8px !important;
-    width: 100% !important;
+  #quote-card-dialog .quote-modal-actions {
+    gap: 6px !important;
   }
 
-  #quote-card-dialog .dialog-actions button {
-    width: 100% !important;
-    flex: none !important;
-    height: 44px !important;
-  }
-
-  #quote-card-preview-container canvas {
-    max-width: 100% !important;
+  #quote-card-dialog .quote-modal-actions button {
+    height: 40px !important;
+    font-size: 0.8rem !important;
+    padding: 0 10px !important;
   }
 }
 
@@ -1235,18 +1225,143 @@
 }
 
 /* Quote Card Generator Preview */
+.quote-modal-card {
+  width: min(520px, calc(100vw - 24px));
+  height: min(92dvh, 780px);
+  max-height: 92dvh;
+  padding: 20px 20px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  border-radius: 26px;
+}
+
+.quote-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  margin-bottom: 10px;
+}
+
+.quote-modal-sub {
+  font-size: 0.8rem;
+  color: var(--md-sys-color-outline);
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+.quote-lines-scroll {
+  flex: 1 1 auto;
+  min-height: 110px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin-bottom: 10px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.28);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 85, 247, 0.45) transparent;
+}
+
+.quote-line-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-family-ys), sans-serif;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+}
+
+.quote-line-item:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.quote-line-item.selected {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 22%, rgba(255, 255, 255, 0.05));
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
+}
+
+.quote-line-indicator {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #FFFFFF;
+  background: transparent;
+  transition: all 0.18s ease;
+}
+
+.quote-line-item.selected .quote-line-indicator {
+  background: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent);
+}
+
+.quote-line-text {
+  flex: 1;
+  font-family: var(--font-family-ys), sans-serif;
+  font-size: 0.94rem;
+  font-weight: 700;
+  line-height: 1.32;
+  color: inherit;
+}
+
+[data-theme="light"] .quote-lines-scroll {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .quote-line-item {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(0, 0, 0, 0.09);
+  color: #111827;
+}
+
+[data-theme="light"] .quote-line-indicator {
+  border-color: rgba(0, 0, 0, 0.28);
+  color: #111827;
+}
+
+[data-theme="light"] .quote-line-item.selected .quote-line-indicator {
+  color: #FFFFFF;
+}
+
 .quote-card-preview {
   width: 100%;
-  max-width: min(520px, 46vh);
-  aspect-ratio: 9 / 12;
-  margin: 16px auto;
-  border-radius: var(--md-shape-corner-large);
+  max-width: min(300px, 34dvh);
+  aspect-ratio: 1 / 1;
+  margin: 0 auto 12px auto;
+  border-radius: 22px;
   overflow: hidden;
-  box-shadow: var(--md-elevation-4);
-  background: #111;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .quote-canvas {
@@ -1255,18 +1370,25 @@
   display: block;
 }
 
+.quote-modal-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-top: 0;
+}
+
 /* Wave pulsating circle */
 .wave-visualizer-container {
-  width: 380px;
-  height: 380px;
-  max-width: 85vw;
-  max-height: 85vw;
+  width: clamp(140px, 22dvh, 255px);
+  height: clamp(140px, 22dvh, 255px);
+  max-width: 72vw;
+  max-height: 72vw;
   aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
-  margin: 16px auto;
+  margin: 2px auto;
 }
 
 .wave-sphere-canvas {
