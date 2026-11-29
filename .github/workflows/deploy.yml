@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -35,6 +36,19 @@ jobs:
         uses: actions/upload-pages-artifact@v4
         with:
           path: '.'
+
+      - name: Wait for artifact indexing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 15); do
+            COUNT=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" | python3 -c "import sys,json; print(json.load(sys.stdin).get('total_count', 0))" 2>/dev/null || echo 0)
+            if [ "$COUNT" -ge 1 ]; then
+              echo "Artifact indexed on attempt $i"
+              exit 0
+            fi
+            sleep 2
+          done
 
       - name: Deploy to GitHub Pages
         id: deployment
