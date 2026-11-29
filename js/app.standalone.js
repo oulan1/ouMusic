@@ -3891,11 +3891,17 @@
           ? engine.audioElement.duration
           : ((currentTrack && currentTrack.duration) ? currentTrack.duration : 0);
         if (dur > 0) {
-          miniSeekLockUntil = Date.now() + 350;
+          miniSeekLockUntil = Date.now() + 900;
           engine.seek(pct * dur);
           syncMediaSessionPosition(true);
         }
       };
+
+      if (engine.audioElement) {
+        engine.audioElement.addEventListener('seeked', () => {
+          if (!isMiniDragging) miniSeekLockUntil = 0;
+        });
+      }
 
       miniProgContainer.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -3904,12 +3910,14 @@
       });
 
       miniProgContainer.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
-        window._suppressMiniExpandUntil = Date.now() + 600;
+        window._suppressMiniExpandUntil = Date.now() + 650;
 
         isMiniDragging = true;
         isScrubberDragging = true;
+        miniSeekLockUntil = Date.now() + 900;
         miniProgContainer.classList.add('dragging');
         try { miniProgContainer.setPointerCapture(e.pointerId); } catch(err) {}
 

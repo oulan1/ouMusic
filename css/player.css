@@ -31,14 +31,33 @@
 .mini-player-progress-container {
   position: absolute;
   top: 0;
-  left: 0;
-  right: 0;
-  height: 16px;
+  left: 26px;
+  right: 26px;
+  height: 22px;
   cursor: ew-resize;
-  z-index: 25;
+  z-index: 35;
   display: flex;
   align-items: flex-start;
   touch-action: none;
+}
+
+.mini-player-progress-container::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+  transition: height 0.12s ease, background 0.12s ease;
+}
+
+.mini-player-progress-container:hover::before,
+.mini-player-progress-container.dragging::before {
+  height: 5px;
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .mini-player-progress-bar {
@@ -48,7 +67,7 @@
   height: 3px;
   background: var(--md-sys-color-primary);
   width: 0%;
-  border-radius: 0 2px 2px 0;
+  border-radius: 999px 2px 2px 999px;
   box-shadow: 0 0 8px var(--md-sys-color-primary);
   pointer-events: none;
   transition: none;
