@@ -2500,6 +2500,17 @@
     });
   }
 
+  function getTrackCoverUrl(track) {
+    if (!track) return 'assets/oumusic.png';
+    if (track.coverUrl) return track.coverUrl;
+    if (track.thumbBase64) return track.thumbBase64;
+    if (track.storageRepo && track.id) {
+      return `https://cdn.jsdelivr.net/gh/${track.storageRepo}@main/covers/${encodeURIComponent(track.id)}.jpg`;
+    }
+    return 'assets/oumusic.png';
+  }
+  window.getTrackCoverUrl = getTrackCoverUrl;
+
   function createTrackRow(track, onClick) {
     const row = document.createElement('div');
     const isNow = (currentTrack && currentTrack.id === track.id);
@@ -2512,9 +2523,10 @@
       .map((a) => `<span>${a}</span>`)
       .join(', ');
 
+    const coverSrc = getTrackCoverUrl(track);
     row.innerHTML = `
       <div class="track-cover-wrap">
-        <img class="track-cover-img" src="${track.thumbBase64 || 'assets/oumusic.png'}" alt="" loading="lazy" decoding="async">
+        <img class="track-cover-img" src="${coverSrc}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='assets/oumusic.png';">
       </div>
       <div class="track-info">
         <div class="track-title" style="display: flex; align-items: center; gap: 4px;">
@@ -2637,7 +2649,7 @@
         card.setAttribute('data-artist', item.name);
         card.style.cursor = 'pointer';
         const isVer = isArtistVerified(item.name);
-        const avatarSrc = (item.tracks[0] && (item.tracks[0].thumbBase64 || item.tracks[0].coverUrl)) || 'assets/oumusic.png';
+        const avatarSrc = (item.tracks[0] && getTrackCoverUrl(item.tracks[0])) || 'assets/oumusic.png';
         const count = item.tracks.length;
         const decl = (count === 1) ? 'трек' : (count >= 2 && count <= 4) ? 'трека' : 'треков';
 
@@ -3049,12 +3061,15 @@
         items.push({ req, url, size, lastAccess });
       }
 
-      // Evict oldest accessed entries while over limit
+      // When limit is exceeded, evict least-recently-played entries down to 90% of limit (freeing ~10% headroom)
       items.sort((a, b) => a.lastAccess - b.lastAccess);
-      while (totalBytes > limitBytes && items.length > 0) {
-        const oldest = items.shift();
-        await cache.delete(oldest.req);
-        totalBytes = Math.max(0, totalBytes - oldest.size);
+      if (totalBytes > limitBytes) {
+        const targetBytes = Math.floor(limitBytes * 0.90);
+        while (totalBytes > targetBytes && items.length > 0) {
+          const oldest = items.shift();
+          await cache.delete(oldest.req);
+          totalBytes = Math.max(0, totalBytes - oldest.size);
+        }
       }
 
       writeStreamCacheIndex(items.map((it) => ({
@@ -3292,8 +3307,19 @@
     if (!track) return null;
     const tid = track.id || track.filename;
 
-    // 1. Immediate in-memory cache hit (0ms latency!)
+    // 1. Immediate in-memory cache hit (0ms latency!) — also bump LRU lastAccess in stream cache index
     if (trackMemoryCache.has(tid)) {
+      try {
+        const urls = getTrackFetchUrls(track);
+        const idxMap = new Map(readStreamCacheIndex().map((e) => [e && e.url, e]));
+        for (const u of urls) {
+          const hit = idxMap.get(u);
+          if (hit) {
+            touchStreamCacheEntry(u, hit.size || track.size || 0);
+            break;
+          }
+        }
+      } catch (e) {}
       return trackMemoryCache.get(tid);
     }
 
@@ -6542,9 +6568,7 @@
       let coverSrc = pl.coverBase64;
       if (!coverSrc && Array.isArray(pl.trackIds) && pl.trackIds.length > 0) {
         const firstT = catalogTracks.find(t => t.id === pl.trackIds[0]);
-        if (firstT && (firstT.thumbBase64 || firstT.coverUrl)) {
-          coverSrc = firstT.thumbBase64 || firstT.coverUrl;
-        }
+        if (firstT) coverSrc = getTrackCoverUrl(firstT);
       }
 
       const coverHtml = coverSrc
@@ -9223,7 +9247,7 @@
           importedMatchedTrackIds.push(match.id);
           row.innerHTML = `
             <div class="track-cover-wrap" style="width: 38px; height: 38px;">
-              <img class="track-cover-img" src="${match.thumbBase64 || 'assets/oumusic.png'}" alt="">
+              <img class="track-cover-img" src="${getTrackCoverUrl(match)}" alt="" loading="lazy">
             </div>
             <div class="track-info" style="flex: 1; min-width: 0;">
               <div class="track-title" style="font-size: 0.88rem;">${match.title}</div>
@@ -9929,7 +9953,7 @@
       r.className = `track-row ${i === queueIndex ? 'active' : ''}`;
       r.innerHTML = `
         <div class="track-cover-wrap" style="width: 36px; height: 36px;">
-          <img class="track-cover-img" src="${t.thumbBase64 || 'assets/oumusic.png'}" alt="">
+          <img class="track-cover-img" src="${getTrackCoverUrl(t)}" alt="" loading="lazy">
         </div>
         <div class="track-info">
           <div class="track-title" style="font-size: 0.85rem;">${t.title || 'Трек'}</div>
@@ -10606,9 +10630,7 @@
         const count = (pl.trackIds || []).length;
         if (!pl.coverBase64 && count > 0 && Array.isArray(catalogTracks)) {
           const firstTrack = catalogTracks.find(item => item.id === pl.trackIds[0]);
-          if (firstTrack && (firstTrack.thumbBase64 || firstTrack.coverUrl)) {
-            coverSrc = firstTrack.thumbBase64 || firstTrack.coverUrl;
-          }
+          if (firstTrack) coverSrc = getTrackCoverUrl(firstTrack);
         }
 
         row.innerHTML = `
@@ -10702,8 +10724,8 @@
     if (coverImg) {
       if (playlist.coverBase64) {
         coverImg.src = playlist.coverBase64;
-      } else if (plTracks.length > 0 && (plTracks[0].thumbBase64 || plTracks[0].coverUrl)) {
-        coverImg.src = plTracks[0].thumbBase64 || plTracks[0].coverUrl;
+      } else if (plTracks.length > 0) {
+        coverImg.src = getTrackCoverUrl(plTracks[0]);
       } else {
         coverImg.src = SVG_PLAYLIST_COVER;
       }
@@ -10844,7 +10866,7 @@
         row.setAttribute('data-idx', idx);
         row.setAttribute('data-id', tId);
 
-        const coverSrc = trk.thumbBase64 || trk.coverUrl || 'assets/oumusic.png';
+        const coverSrc = getTrackCoverUrl(trk);
 
         row.innerHTML = `
           <div class="playlist-drag-handle" title="Зажмите и перемещайте для смены порядка">
@@ -11354,9 +11376,7 @@
         let coverSrc = pl.coverBase64 || SVG_PLAYLIST_COVER;
         if (!pl.coverBase64 && count > 0 && Array.isArray(catalogTracks)) {
           const firstTrack = catalogTracks.find(t => t.id === pl.trackIds[0]);
-          if (firstTrack && (firstTrack.thumbBase64 || firstTrack.coverUrl)) {
-            coverSrc = firstTrack.thumbBase64 || firstTrack.coverUrl;
-          }
+          if (firstTrack) coverSrc = getTrackCoverUrl(firstTrack);
         }
 
         card.innerHTML = `

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oumusic-shell-v2.7.53-r3';
+const CACHE_NAME = 'oumusic-shell-v2.7.53-r4';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -11,8 +11,6 @@ const APP_SHELL_ASSETS = [
   './assets/icons.svg',
   './assets/oumusic.png',
   './assets/pause.png',
-  './assets/covers/sqwore_barry_dylan.jpg',
-  './assets/covers/semmmyq,_shinra_untitled.jpg',
   './css/tokens.css',
   './css/main.css',
   './css/components.css',

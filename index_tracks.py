@@ -235,19 +235,21 @@ def index_tracks():
 
         catalog_map[track_id] = entry
 
-    # 3. Ensure all tracks have valid CDN, cover and fallback URLs if a storageRepo is specified
+    # 3. Ensure all tracks have valid CDN, cover and fallback URLs if a storageRepo is specified,
+    #    and strip heavy inline base64 thumbnails from remote entries (loaded directly via coverUrl)
     for tid, entry in catalog_map.items():
         storage_repo = entry.get('storageRepo')
         filename = entry.get('filename')
         if storage_repo and filename:
             enc_name = urllib.parse.quote(filename)
             enc_tid = urllib.parse.quote(tid)
-            if not entry.get('coverUrl'):
-                entry['coverUrl'] = f"https://raw.githubusercontent.com/{storage_repo}/main/covers/{enc_tid}.jpg"
+            entry['coverUrl'] = f"https://cdn.jsdelivr.net/gh/{storage_repo}@main/covers/{enc_tid}.jpg"
             if not entry.get('cdnUrl'):
                 entry['cdnUrl'] = f"https://cdn.jsdelivr.net/gh/{storage_repo}@main/tracks/{enc_name}"
             if not entry.get('fallbackUrl'):
                 entry['fallbackUrl'] = f"https://raw.githubusercontent.com/{storage_repo}/main/tracks/{enc_name}"
+            entry.pop('thumbBase64', None)
+            entry.pop('instrumentalConfig', None)
 
     # 4. Sort catalog deterministically (by artist + title)
     catalog = sorted(
