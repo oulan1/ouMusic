@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oumusic-shell-v2.7.53-r2';
+const CACHE_NAME = 'oumusic-shell-v2.7.53-r3';
 
 const APP_SHELL_ASSETS = [
   './',

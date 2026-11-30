@@ -1766,9 +1766,10 @@
 
       <div style="display: flex; align-items: center; gap: 8px;">
         <!-- Studio Instrumental Toggle -->
-        <button class="vocal-remover-btn" id="lyrics-vocal-remover-toggle" title="Включить / отключить минусовку">
-          <svg class="svg-icon" style="width: 18px; height: 18px;"><use href="#icon-mic"></use></svg>
-          <span>Минусовка</span>
+        <button class="vocal-remover-btn" id="lyrics-vocal-remover-toggle" type="button" aria-pressed="false" title="Включить / отключить минусовку">
+          <span class="vocal-status-dot" aria-hidden="true"></span>
+          <svg class="svg-icon" style="width: 17px; height: 17px;"><use href="#icon-mic"></use></svg>
+          <span id="lyrics-vocal-remover-label">Минусовка</span>
         </button>
 
         <button class="btn btn-tonal" id="lyrics-share-quote-btn" style="padding: 7px 14px; font-size: 0.82rem; border-radius: 9999px;">

@@ -7106,13 +7106,19 @@
 
     function syncKaraokeInstrumentalBtn(track) {
       const vocalBtn = document.getElementById('lyrics-vocal-remover-toggle');
+      const vocalLabel = document.getElementById('lyrics-vocal-remover-label');
       if (!vocalBtn) return;
       const t = track || currentTrack;
       const hasInst = !!(t && (t.hasStudioInstrumental || t.hasInstrumental || t.instrumentalBlob || typeof t.getInstrumentalBlob === 'function'));
+      const isOn = !!(hasInst && engine.isUsingStudioInstrumental);
       vocalBtn.style.opacity = hasInst ? '1' : '0.45';
       vocalBtn.style.cursor = hasInst ? 'pointer' : 'not-allowed';
-      vocalBtn.title = hasInst ? 'Включить / отключить студийную минусовку' : 'Для этого трека нет студийной минусовки';
-      vocalBtn.classList.toggle('active', !!(hasInst && engine.isUsingStudioInstrumental));
+      vocalBtn.title = hasInst
+        ? (isOn ? 'Минусовка включена (нажмите для возврата оригинала)' : 'Включить студийную минусовку')
+        : 'Для этого трека нет студийной минусовки';
+      vocalBtn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+      vocalBtn.classList.toggle('active', isOn);
+      if (vocalLabel) vocalLabel.textContent = isOn ? 'Минусовка Вкл' : 'Минусовка';
     }
     window.syncKaraokeInstrumentalBtn = syncKaraokeInstrumentalBtn;
 
@@ -7190,7 +7196,7 @@
             return;
           }
           await engine.switchToInstrumental(currentTrack.instrumentalBlob);
-          vocalBtn.classList.add('active');
+          syncKaraokeInstrumentalBtn(currentTrack);
           showToast('Минусовка включена');
         } else {
           const origBlob = currentTrack.originalAudioBlob || currentTrack.audioBlob;
@@ -7199,7 +7205,7 @@
             return;
           }
           await engine.switchToOriginal(origBlob);
-          vocalBtn.classList.remove('active');
+          syncKaraokeInstrumentalBtn(currentTrack);
           showToast('Оригинал с голосом');
         }
       } finally {
