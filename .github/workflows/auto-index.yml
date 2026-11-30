@@ -28,7 +28,6 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Upload artifact for GitHub Pages
-        id: upload
         uses: actions/upload-pages-artifact@v4
         with:
           path: '.'
@@ -37,7 +36,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in $(seq 1 25); do
+          sleep 8
+          for i in $(seq 1 20); do
             COUNT=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" | python3 -c "import sys,json; print(json.load(sys.stdin).get('total_count', 0))" 2>/dev/null || echo 0)
             if [ "$COUNT" -ge 1 ]; then
               echo "Artifact indexed on attempt $i"
@@ -48,6 +48,14 @@ jobs:
 
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v4
-        with:
-          artifact_id: ${{ steps.upload.outputs.artifact_id }}
+
+      - name: Wait before retry deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 10
+
+      - name: Retry Deploy to GitHub Pages
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
