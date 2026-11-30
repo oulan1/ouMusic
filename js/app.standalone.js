@@ -729,6 +729,8 @@
       this.activeReverbPercent = 0;
       this.active8DPercent = 0;
       this.isLosslessMode = false;
+      this.isUsingStudioInstrumental = false;
+      this._tempStemBlobUrl = null;
 
       this.deckSources = [null, null];
       this.deckGains = [null, null];
@@ -1109,6 +1111,7 @@
       this._isSwitchingTrack = true;
       this._crossfadeAutoTriggered = false;
       this.currentTrack = track;
+      this.isUsingStudioInstrumental = false;
       this._preloadedForCurrent = false;
 
       const fadeSec = useCrossfade ? this.getCrossfadeSeconds() : 0;
@@ -1176,9 +1179,14 @@
       this._isSwitchingTrack = false;
       this.ensureContext();
       this.currentTrack = track;
+      this.isUsingStudioInstrumental = false;
       this._preloadedForCurrent = false;
       this._crossfadeAutoTriggered = false;
       this._lastPlayTickMs = 0;
+      if (this._tempStemBlobUrl) {
+        try { URL.revokeObjectURL(this._tempStemBlobUrl); } catch (e) {}
+        this._tempStemBlobUrl = null;
+      }
 
       const idx = this.activeDeckIdx;
       const deck = this.audioDecks[idx];
@@ -1445,6 +1453,15 @@
 
     syncAllFXNodes() {
       if (!this.audioCtx) return;
+      if (this.isUsingStudioInstrumental) {
+        // Bypass vocal-altering FX (EQ, bass boost, reverb, spatial) on studio instrumental; keep playbackRate
+        [0, 0, 0, 0, 0].forEach((g, i) => this.applyHardwareEQBand(i, g));
+        this.applyHardwareNormalizer(this.normalizerActive, this.normalizerLevel);
+        this.applyHardwareBassBoost(false);
+        this.applyHardwareReverb(0);
+        this.applyHardware8DAudio(0);
+        return;
+      }
       if (this.isLosslessMode) {
         const losslessGains = [3.8, -1.2, 1.2, 2.6, 4.5];
         losslessGains.forEach((g, i) => this.applyHardwareEQBand(i, g));
@@ -1489,6 +1506,49 @@
         d.webkitPreservesPitch = false;
       });
       this.syncAllFXNodes();
+    }
+
+    async _swapDeckAudioBlob(blob, useInstrumental) {
+      if (!this.audioElement || !blob) return;
+      const deck = this.audioElement;
+      const curTime = deck.currentTime || 0;
+      const wasPlaying = !deck.paused;
+
+      if (this._tempStemBlobUrl) {
+        try { URL.revokeObjectURL(this._tempStemBlobUrl); } catch (e) {}
+        this._tempStemBlobUrl = null;
+      }
+
+      const nextUrl = URL.createObjectURL(blob);
+      this._tempStemBlobUrl = nextUrl;
+      this.isUsingStudioInstrumental = !!useInstrumental;
+
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          try { deck.currentTime = curTime; } catch (e) {}
+          resolve();
+        };
+        deck.addEventListener('loadedmetadata', finish, { once: true });
+        deck.src = nextUrl;
+        deck.load();
+        setTimeout(finish, 400);
+      });
+
+      this.applyActiveFX();
+      if (wasPlaying) {
+        await this.softPlay(0);
+      }
+    }
+
+    async switchToInstrumental(instrumentalBlob) {
+      await this._swapDeckAudioBlob(instrumentalBlob, true);
+    }
+
+    async switchToOriginal(originalBlob) {
+      await this._swapDeckAudioBlob(originalBlob, false);
     }
 
     setLosslessMode(active) {
@@ -3477,6 +3537,9 @@
 
     const lyricsToLoad = track.lyricsText || track.lrcText || '';
     loadLyrics(lyricsToLoad, track);
+    if (typeof window.syncKaraokeInstrumentalBtn === 'function') {
+      window.syncKaraokeInstrumentalBtn(track);
+    }
 
     // Dynamic accent color
     if (localStorage.getItem('oumusic_accent_adaptive') === 'true' && window.applyAccentColor) {
@@ -6973,6 +7036,7 @@
       if (coverImg) coverImg.src = currentTrack.coverUrl || currentTrack.thumbBase64 || 'assets/oumusic.png';
       if (titleEl) titleEl.textContent = currentTrack.title || 'Трек';
       if (artistEl) artistEl.textContent = currentTrack.artist || 'Артист';
+      if (typeof syncKaraokeInstrumentalBtn === 'function') syncKaraokeInstrumentalBtn(currentTrack);
 
       // If lyrics not loaded, try retrieving from offline store
       if (currentParsedLyrics.length === 0) {
@@ -7040,6 +7104,18 @@
       }
     });
 
+    function syncKaraokeInstrumentalBtn(track) {
+      const vocalBtn = document.getElementById('lyrics-vocal-remover-toggle');
+      if (!vocalBtn) return;
+      const t = track || currentTrack;
+      const hasInst = !!(t && (t.hasStudioInstrumental || t.hasInstrumental || t.instrumentalBlob || typeof t.getInstrumentalBlob === 'function'));
+      vocalBtn.style.opacity = hasInst ? '1' : '0.45';
+      vocalBtn.style.cursor = hasInst ? 'pointer' : 'not-allowed';
+      vocalBtn.title = hasInst ? 'Включить / отключить студийную минусовку' : 'Для этого трека нет студийной минусовки';
+      vocalBtn.classList.toggle('active', !!(hasInst && engine.isUsingStudioInstrumental));
+    }
+    window.syncKaraokeInstrumentalBtn = syncKaraokeInstrumentalBtn;
+
     // Sync Karaoke screen when track changes
     async function updateKaraokeTrackUI(track) {
       if (!track) return;
@@ -7052,6 +7128,7 @@
       if (titleEl) titleEl.textContent = track.title || 'Трек';
       if (artistEl) artistEl.textContent = track.artist || 'Исполнитель';
       if (explicitBadge) explicitBadge.style.display = (track.isExplicit || track.explicit) ? 'inline-block' : 'none';
+      syncKaraokeInstrumentalBtn(track);
 
       // Reset lyrics scroll container to top for new track
       const lyricsContainer = document.getElementById('lyrics-scroll-container');
@@ -7083,6 +7160,52 @@
       } catch (e) {}
     }
     window.updateKaraokeTrackUI = updateKaraokeTrackUI;
+
+    // Karaoke Studio Instrumental Toggle
+    const vocalBtn = document.getElementById('lyrics-vocal-remover-toggle');
+    let isSwitchingStem = false;
+    vocalBtn?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (isSwitchingStem || !currentTrack) return;
+      const hasInst = !!(currentTrack.hasStudioInstrumental || currentTrack.hasInstrumental || currentTrack.instrumentalBlob || typeof currentTrack.getInstrumentalBlob === 'function');
+      if (!hasInst) {
+        showToast('Для этого трека нет студийной минусовки');
+        return;
+      }
+
+      isSwitchingStem = true;
+      try {
+        const willEnable = !engine.isUsingStudioInstrumental;
+        if (willEnable) {
+          if (!currentTrack.instrumentalBlob && typeof currentTrack.getInstrumentalBlob === 'function') {
+            showToast('Подгрузка минусовки...', 1500);
+            try {
+              currentTrack.instrumentalBlob = await currentTrack.getInstrumentalBlob();
+            } catch (err) {
+              console.warn('[ouMusic] Error unpacking instrumental stem:', err);
+            }
+          }
+          if (!currentTrack.instrumentalBlob) {
+            showToast('Студийная минусовка не найдена в файле трека');
+            return;
+          }
+          await engine.switchToInstrumental(currentTrack.instrumentalBlob);
+          vocalBtn.classList.add('active');
+          showToast('Минусовка включена');
+        } else {
+          const origBlob = currentTrack.originalAudioBlob || currentTrack.audioBlob;
+          if (!origBlob) {
+            showToast('Оригинальная дорожка недоступна');
+            return;
+          }
+          await engine.switchToOriginal(origBlob);
+          vocalBtn.classList.remove('active');
+          showToast('Оригинал с голосом');
+        }
+      } finally {
+        isSwitchingStem = false;
+      }
+    });
 
     // Karaoke Cover Controls: Play/Pause, Prev, Next
     const ctrlPlay = document.getElementById('lyrics-ctrl-play');
