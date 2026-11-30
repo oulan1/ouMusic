@@ -1843,23 +1843,26 @@ input[type="range"].eq-band {
   touch-action: none;
 }
 
-/* Wave AI Comment Box under Album Wave (Point 7 - Image 2) */
+/* Wave AI Comment Box under Album Wave (Full AI Commentary regardless of length) */
 .wave-ai-comment-box {
   margin: 2px auto 0 auto;
-  max-width: 440px;
+  max-width: 500px;
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 7px 13px;
+  padding: 9px 14px;
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  transition: all 0.3s ease;
+  transition: opacity 0.3s ease, background 0.3s ease;
   box-sizing: border-box;
+  height: auto;
+  max-height: none;
+  overflow: visible;
 }
 .wave-ai-badge {
   display: inline-flex;
@@ -1873,18 +1876,22 @@ input[type="range"].eq-band {
   font-weight: 800;
   letter-spacing: 0.5px;
   flex-shrink: 0;
+  margin-top: 1px;
   box-shadow: 0 2px 10px rgba(139, 92, 246, 0.4);
 }
 .wave-ai-text {
-  font-size: clamp(0.74rem, 1.5dvh, 0.82rem);
+  font-size: clamp(0.75rem, 1.5dvh, 0.84rem);
   font-weight: 600;
   color: rgba(255, 255, 255, 0.92);
-  line-height: 1.28;
+  line-height: 1.38;
   text-align: left;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  display: block;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  min-width: 0;
+  flex: 1;
   transition: opacity 0.25s ease;
 }
 .wave-ai-text.thinking {

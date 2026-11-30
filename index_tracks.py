@@ -267,8 +267,7 @@ def index_tracks():
         json.dump(catalog, f, ensure_ascii=False, indent=2)
         f.write(";\n")
 
-    index_playlists(catalog)
-    print(f"[ouMusic] Indexed {len(catalog)} track(s) successfully.")
+    print(f"[ouMusic] Indexed {len(catalog)} track(s) successfully (playlists live in storage repo).")
     for t in catalog:
         storage_info = f" [CDN: {t.get('storageRepo')}]" if t.get('storageRepo') else " [Local]"
         print(f"  - {t['artist']} — {t['title']} ({t['duration']}s, explicit={t['isExplicit']}, inst={t['hasInstrumental']}){storage_info}")

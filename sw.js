@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oumusic-shell-v2.7.52';
+const CACHE_NAME = 'oumusic-shell-v2.7.53';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -7,8 +7,6 @@ const APP_SHELL_ASSETS = [
   './artists.txt',
   './tracks/catalog.json',
   './tracks/catalog.js',
-  './playlists/playlists.js',
-  './playlists/playlists.json',
   './assets/fonts/YSMusic-HeadlineBold.ttf',
   './assets/icons.svg',
   './assets/oumusic.png',

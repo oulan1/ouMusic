@@ -2617,8 +2617,14 @@
       renderCatalogFeed(filtered);
 
     } else if (currentSearchTab === 'playlists') {
-      const allPlaylists = (window.userPlaylists && Array.isArray(window.userPlaylists)) ? window.userPlaylists : [];
-      const filteredPl = allPlaylists.filter((pl) => (pl.title || '').toLowerCase().includes(query));
+      const localPls = (window.userPlaylists && Array.isArray(window.userPlaylists)) ? window.userPlaylists : [];
+      const sharedPls = (window.__SHARED_PLAYLISTS__ && Array.isArray(window.__SHARED_PLAYLISTS__)) ? window.__SHARED_PLAYLISTS__ : [];
+      const mergedMap = new Map();
+      [...sharedPls, ...localPls].forEach((pl) => {
+        if (pl && pl.id && !mergedMap.has(pl.id)) mergedMap.set(pl.id, pl);
+      });
+      const allPlaylists = Array.from(mergedMap.values());
+      const filteredPl = allPlaylists.filter((pl) => ((pl.title || pl.name || '').toLowerCase().includes(query)));
 
       if (filteredPl.length === 0) {
         renderEmpty('подходящих плейлистов');
@@ -2630,17 +2636,19 @@
         const row = document.createElement('div');
         row.className = 'track-row';
         row.style.cursor = 'pointer';
+        const cover = pl.coverBase64 || 'assets/oumusic.png';
+        const count = pl.trackCount || (pl.trackIds || []).length;
         row.innerHTML = `
           <div class="track-cover-wrap">
-            <img class="track-cover-img" src="assets/oumusic.png" alt="">
+            <img class="track-cover-img" src="${cover}" alt="">
           </div>
           <div class="track-info">
-            <div class="track-title">${pl.title || 'Плейлист'}</div>
-            <div class="track-artist">Плейлист - ${(pl.trackIds || []).length} треков</div>
+            <div class="track-title">${pl.title || pl.name || 'Плейлист'}</div>
+            <div class="track-artist">Плейлист - ${count} треков</div>
           </div>
         `;
         row.addEventListener('click', () => {
-          if (window.openPlaylistView) window.openPlaylistView(pl.id);
+          if (window.openPlaylistView) window.openPlaylistView(pl.trackIds ? pl : pl.id);
         });
         list.appendChild(row);
       });
@@ -3368,6 +3376,7 @@
 
     const crossfadeSec = engine.getCrossfadeSeconds();
     const shouldCrossfade = (
+      !!(options && options.isCrossfade) &&
       crossfadeSec > 0 &&
       autoPlay &&
       !!previousTrack &&
@@ -3809,7 +3818,7 @@
         queueIndex = (queueIndex + 1) % playbackQueue.length;
       }
 
-      playTrack(playbackQueue[queueIndex], true, { forceRestart: true });
+      playTrack(playbackQueue[queueIndex], true, { forceRestart: true, isCrossfade: isCrossfadeTrig });
     };
 
     window.playNextTrack = nextHandler;
@@ -3877,6 +3886,14 @@
         const fDur = formatSec(dur);
         if (curTimeEl && curTimeEl.textContent !== fCur) curTimeEl.textContent = fCur;
         if (durTimeEl && durTimeEl.textContent !== fDur) durTimeEl.textContent = fDur;
+
+        // Drive Karaoke sync at 60 FPS while overlay is active (eliminates 250ms coarse timeupdate step)
+        const lyricsOverlayEl = document.getElementById('lyrics-overlay');
+        if (lyricsOverlayEl && lyricsOverlayEl.classList.contains('active')) {
+          const fill = document.getElementById('lyrics-progress-fill');
+          if (fill) fill.style.width = pct + '%';
+          if (typeof updateActiveLyric === 'function') updateActiveLyric(cur);
+        }
       }
     }
     requestAnimationFrame(smoothScrubberTick);
@@ -4006,6 +4023,10 @@
     engine.onTimeUpdate = (cur, dur) => {
       if (dur > 0) {
         syncMediaSessionPosition(false);
+        const lyricsOverlayEl = document.getElementById('lyrics-overlay');
+        if (!lyricsOverlayEl || !lyricsOverlayEl.classList.contains('active')) {
+          if (typeof updateActiveLyric === 'function') updateActiveLyric(cur);
+        }
       }
     };
 
@@ -6019,12 +6040,64 @@
   }
 
 
-  /* Fullscreen Lyrics Overlay & 60 FPS Millisecond Sync Engine */
+  /* Fullscreen Lyrics Overlay & 60 FPS Smooth Interpolation Engine */
   let currentParsedLyrics = [];
+  let cachedLyricElements = [];
+  let cachedLyricStates = []; // 0 = upcoming, 1 = near-1, 2 = active, 3 = past
   let activeLyricIndex = -1;
+  let lastIntroStateKey = '';
 
   window.isLyricsUserScrolling = false;
   let lyricsInactivityTimer = null;
+  let lyricsScrollRafId = null;
+
+  function cancelLyricsSmoothScroll() {
+    if (lyricsScrollRafId !== null) {
+      cancelAnimationFrame(lyricsScrollRafId);
+      lyricsScrollRafId = null;
+    }
+  }
+
+  function smoothScrollLyricsTo(container, targetY, durationMs) {
+    if (!container) return;
+    cancelLyricsSmoothScroll();
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    const clampedTarget = Math.max(0, Math.min(maxScroll, targetY));
+    const startY = container.scrollTop;
+    const delta = clampedTarget - startY;
+    if (Math.abs(delta) < 1.5) {
+      container.scrollTop = clampedTarget;
+      return;
+    }
+    const isMobile = window.innerWidth <= 860;
+    const duration = durationMs || (isMobile ? 600 : 520);
+    const startTime = performance.now();
+
+    const step = (now) => {
+      if (window.isLyricsUserScrolling) {
+        lyricsScrollRafId = null;
+        return;
+      }
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / duration);
+      // Smooth quintic-like ease-out with zero bounce or abrupt snap
+      const eased = 1 - Math.pow(1 - t, 3.6);
+      container.scrollTop = startY + delta * eased;
+      if (t < 1) {
+        lyricsScrollRafId = requestAnimationFrame(step);
+      } else {
+        lyricsScrollRafId = null;
+      }
+    };
+    lyricsScrollRafId = requestAnimationFrame(step);
+  }
+
+  function getLyricTargetScrollY(container, lineEl) {
+    if (!container || !lineEl) return 0;
+    const isMobile = window.innerWidth <= 860;
+    const factor = isMobile ? 0.28 : 0.38;
+    return Math.max(0, lineEl.offsetTop - (container.clientHeight * factor) + (lineEl.clientHeight * 0.5));
+  }
 
   function registerLyricsScrollListener() {
     const container = document.getElementById('lyrics-scroll-container');
@@ -6032,6 +6105,7 @@
     container._hasScrollListener = true;
 
     const onUserInteraction = () => {
+      cancelLyricsSmoothScroll();
       window.isLyricsUserScrolling = true;
       container.classList.add('user-scrolling');
       if (lyricsInactivityTimer) clearTimeout(lyricsInactivityTimer);
@@ -6039,19 +6113,12 @@
         window.isLyricsUserScrolling = false;
         container.classList.remove('user-scrolling');
         // 3 seconds of inactivity smoothly springs back to active line
-        if (activeLyricIndex >= 0) {
-          const lines = container.children;
-          if (lines && lines[activeLyricIndex]) {
-            const lineEl = lines[activeLyricIndex];
-            const isMobile = window.innerWidth <= 860;
-            const targetY = isMobile
-              ? Math.max(0, lineEl.offsetTop - (container.clientHeight * 0.28) + (lineEl.clientHeight / 2))
-              : Math.max(0, lineEl.offsetTop - (container.clientHeight * 0.38) + (lineEl.clientHeight / 2));
-            container.scrollTo({ top: targetY, behavior: 'smooth' });
-          }
+        if (activeLyricIndex >= 0 && cachedLyricElements[activeLyricIndex]) {
+          const targetY = getLyricTargetScrollY(container, cachedLyricElements[activeLyricIndex]);
+          smoothScrollLyricsTo(container, targetY);
         } else {
           // Spring back to top intro / 4 pulsing dots when activeLyricIndex < 0
-          container.scrollTo({ top: 0, behavior: 'smooth' });
+          smoothScrollLyricsTo(container, 0);
         }
       }, 3000);
     };
@@ -6060,7 +6127,6 @@
     container.addEventListener('touchmove', onUserInteraction, { passive: true });
     container.addEventListener('wheel', onUserInteraction, { passive: true });
     container.addEventListener('mousedown', onUserInteraction);
-    // Note: Do NOT listen to 'scroll' here because container.scrollTo triggers it and blocks smooth animation!
   }
 
   function loadLyrics(lrcText, track) {
@@ -6073,6 +6139,7 @@
   function renderLyricsDisplay() {
     const container = document.getElementById('lyrics-scroll-container');
     if (!container) return;
+    cancelLyricsSmoothScroll();
     if (lyricsInactivityTimer) {
       clearTimeout(lyricsInactivityTimer);
       lyricsInactivityTimer = null;
@@ -6081,7 +6148,10 @@
     container.classList.remove('user-scrolling');
     container.scrollTop = 0;
     container.innerHTML = '';
+    cachedLyricElements = [];
+    cachedLyricStates = [];
     activeLyricIndex = -1;
+    lastIntroStateKey = '';
 
     if (currentParsedLyrics.length === 0) {
       container.innerHTML = `
@@ -6109,6 +6179,7 @@
       container.appendChild(introRow);
     }
 
+    const frag = document.createDocumentFragment();
     currentParsedLyrics.forEach((item, index) => {
       const line = document.createElement('div');
       line.className = 'lyric-line';
@@ -6126,12 +6197,25 @@
         }
       });
 
-      container.appendChild(line);
+      cachedLyricElements.push(line);
+      cachedLyricStates.push(0);
+      frag.appendChild(line);
     });
+    container.appendChild(frag);
+  }
+
+  function applyLyricStateAt(idx, nextState) {
+    const el = cachedLyricElements[idx];
+    if (!el || cachedLyricStates[idx] === nextState) return;
+    cachedLyricStates[idx] = nextState;
+    el.classList.remove('active', 'past', 'near-1');
+    if (nextState === 3) el.classList.add('past');
+    else if (nextState === 2) el.classList.add('active');
+    else if (nextState === 1) el.classList.add('near-1');
   }
 
   function updateActiveLyric(currentTime, forceScroll = false) {
-    if (currentParsedLyrics.length === 0) return;
+    if (currentParsedLyrics.length === 0 || cachedLyricElements.length === 0) return;
 
     const container = document.getElementById('lyrics-scroll-container');
     if (!container) return;
@@ -6146,42 +6230,51 @@
     // 1. Before first vocal (Intro state)
     if (firstTime !== null && currentTime < firstTime) {
       const diff = firstTime - currentTime;
-      if (introRow) {
-        introRow.classList.remove('past');
-        introRow.classList.add('active');
-      }
-      if (diff <= 3.0 && diff > 0) {
-        if (introDots) introDots.style.display = 'none';
-        if (introCount) {
-          introCount.style.display = 'block';
-          introCount.textContent = `${Math.ceil(diff)}`;
+      const countSec = (diff <= 3.0 && diff > 0) ? Math.ceil(diff) : 0;
+      const introKey = `intro_${countSec}`;
+
+      if (introKey !== lastIntroStateKey) {
+        lastIntroStateKey = introKey;
+        if (introRow) {
+          introRow.classList.remove('past');
+          introRow.classList.add('active');
         }
-      } else {
-        if (introDots) introDots.style.display = 'flex';
-        if (introCount) introCount.style.display = 'none';
+        if (countSec > 0) {
+          if (introDots) introDots.style.display = 'none';
+          if (introCount) {
+            introCount.style.display = 'block';
+            introCount.textContent = `${countSec}`;
+          }
+        } else {
+          if (introDots) introDots.style.display = 'flex';
+          if (introCount) introCount.style.display = 'none';
+        }
       }
 
       if (activeLyricIndex !== -1 || forceScroll) {
         activeLyricIndex = -1;
-        container.querySelectorAll('.lyric-line[data-index]').forEach((el) => {
-          el.classList.remove('active', 'past', 'near-1', 'near-2', 'distant');
-        });
-        if (!window.isLyricsUserScrolling || forceScroll) {
-          container.scrollTo({ top: 0, behavior: 'smooth' });
+        for (let i = 0; i < cachedLyricElements.length; i++) {
+          applyLyricStateAt(i, 0);
         }
-      }
-      if (typeof updateOUMusicRPC === 'function') {
-        updateOUMusicRPC({ currentLyric: '', currentTime: currentTime });
+        if (!window.isLyricsUserScrolling || forceScroll) {
+          smoothScrollLyricsTo(container, 0);
+        }
+        if (typeof updateOUMusicRPC === 'function') {
+          updateOUMusicRPC({ currentLyric: '', currentTime: currentTime });
+        }
       }
       return;
     }
 
     // 2. Vocals started or active
-    if (introRow) {
-      introRow.classList.remove('active');
-      introRow.classList.add('past');
-      if (introDots) introDots.style.display = 'none';
-      if (introCount) introCount.style.display = 'none';
+    if (lastIntroStateKey !== 'started') {
+      lastIntroStateKey = 'started';
+      if (introRow) {
+        introRow.classList.remove('active');
+        introRow.classList.add('past');
+        if (introDots) introDots.style.display = 'none';
+        if (introCount) introCount.style.display = 'none';
+      }
     }
 
     let newIdx = -1;
@@ -6194,6 +6287,7 @@
     }
 
     if (newIdx !== activeLyricIndex || forceScroll) {
+      const prevIdx = activeLyricIndex;
       activeLyricIndex = newIdx;
       const currentLyricText = (newIdx >= 0 && currentParsedLyrics[newIdx])
         ? (currentParsedLyrics[newIdx].text || '').trim()
@@ -6205,29 +6299,21 @@
         });
       }
 
-      const lines = container.querySelectorAll('.lyric-line[data-index]');
-      if (!lines || lines.length === 0) return;
-
-      const isMobile = window.innerWidth <= 860;
-
-      lines.forEach((lineEl) => {
-        const i = parseInt(lineEl.getAttribute('data-index'), 10);
-        lineEl.classList.remove('active', 'past', 'near-1', 'near-2', 'distant');
-        if (i < newIdx) {
-          lineEl.classList.add('past');
-        } else if (i === newIdx) {
-          lineEl.classList.add('active');
-        } else if (i === newIdx + 1) {
-          lineEl.classList.add('near-1');
+      // O(1) differential DOM update on normal playback; full pass only on jump/seek
+      if (!forceScroll && prevIdx >= 0 && newIdx === prevIdx + 1) {
+        applyLyricStateAt(prevIdx, 3);
+        applyLyricStateAt(newIdx, 2);
+        if (newIdx + 1 < cachedLyricElements.length) applyLyricStateAt(newIdx + 1, 1);
+      } else {
+        for (let i = 0; i < cachedLyricElements.length; i++) {
+          const state = (i < newIdx) ? 3 : (i === newIdx ? 2 : (i === newIdx + 1 ? 1 : 0));
+          applyLyricStateAt(i, state);
         }
-      });
+      }
 
-      if ((!window.isLyricsUserScrolling || forceScroll) && lines[newIdx]) {
-        const lineEl = lines[newIdx];
-        const targetY = isMobile
-          ? Math.max(0, lineEl.offsetTop - (container.clientHeight * 0.28) + (lineEl.clientHeight / 2))
-          : Math.max(0, lineEl.offsetTop - (container.clientHeight * 0.38) + (lineEl.clientHeight / 2));
-        container.scrollTo({ top: targetY, behavior: 'smooth' });
+      if ((!window.isLyricsUserScrolling || forceScroll) && cachedLyricElements[newIdx]) {
+        const targetY = getLyricTargetScrollY(container, cachedLyricElements[newIdx]);
+        smoothScrollLyricsTo(container, targetY);
       }
     }
   }
@@ -6236,6 +6322,88 @@
   /* ==========================================================================
      HOME TABS & SHARED COMMUNITY PLAYLISTS (.oulist)
      ========================================================================== */
+  const DEFAULT_PLAYLIST_STORAGE_REPO = 'oulan1/music-1';
+  const SHARED_PLAYLISTS_CACHE_KEY = 'oumusic_cached_shared_playlists';
+
+  function getStoragePlaylistRepos() {
+    const repos = new Set([DEFAULT_PLAYLIST_STORAGE_REPO]);
+    try {
+      (catalogTracks || []).forEach((t) => {
+        if (t && typeof t.storageRepo === 'string' && t.storageRepo.includes('/')) {
+          repos.add(t.storageRepo.trim());
+        } else if (t && typeof t.cdnUrl === 'string') {
+          const m = t.cdnUrl.match(/cdn\.jsdelivr\.net\/gh\/([^/]+\/[^/@]+)@/);
+          if (m && m[1]) repos.add(m[1]);
+        }
+      });
+    } catch (e) {}
+    return Array.from(repos);
+  }
+
+  async function fetchSharedPlaylists(forceRefresh = false) {
+    if (!forceRefresh && Array.isArray(window.__SHARED_PLAYLISTS__) && window.__SHARED_PLAYLISTS__.length > 0) {
+      return window.__SHARED_PLAYLISTS__;
+    }
+
+    const repos = getStoragePlaylistRepos();
+    const collected = [];
+    const seenIds = new Set();
+
+    for (const repo of repos) {
+      const bust = forceRefresh ? `?t=${Date.now()}` : '';
+      const urls = [
+        `https://raw.githubusercontent.com/${repo}/main/playlists/playlists.json${bust}`,
+        `https://cdn.jsdelivr.net/gh/${repo}@main/playlists/playlists.json${bust}`
+      ];
+      let list = null;
+      for (const u of urls) {
+        try {
+          const res = await fetch(u, { cache: forceRefresh ? 'no-store' : 'default' });
+          if (res.ok) {
+            const parsed = await res.json();
+            if (Array.isArray(parsed)) {
+              list = parsed;
+              break;
+            }
+          }
+        } catch (e) {}
+      }
+      if (Array.isArray(list)) {
+        list.forEach((pl) => {
+          if (!pl || !pl.id) return;
+          if (!seenIds.has(pl.id)) {
+            seenIds.add(pl.id);
+            collected.push({ ...pl, storageRepo: pl.storageRepo || repo });
+          }
+        });
+      }
+    }
+
+    if (collected.length > 0) {
+      window.__SHARED_PLAYLISTS__ = collected;
+      try {
+        localStorage.setItem(SHARED_PLAYLISTS_CACHE_KEY, JSON.stringify(collected));
+      } catch (e) {}
+      return collected;
+    }
+
+    // Offline / fallback from localStorage cache
+    try {
+      const cached = localStorage.getItem(SHARED_PLAYLISTS_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          window.__SHARED_PLAYLISTS__ = parsed;
+          return parsed;
+        }
+      }
+    } catch (e) {}
+
+    window.__SHARED_PLAYLISTS__ = [];
+    return [];
+  }
+  window.fetchSharedPlaylists = fetchSharedPlaylists;
+
   function initHomeTabsUI() {
     const musicBtn = document.getElementById('home-tab-music-btn');
     const plBtn = document.getElementById('home-tab-playlists-btn');
@@ -6264,22 +6432,24 @@
         sharedPlView.style.display = 'block';
         applyTabTransition(sharedPlView);
       }
-      renderSharedPlaylists();
+      renderSharedPlaylists(true);
     };
 
     musicBtn?.addEventListener('click', showMusic);
     plBtn?.addEventListener('click', showPlaylists);
 
-    // Initial state: show music tracks only (lazy-load playlists when Playlists tab is opened)
+    // Initial state: show music tracks only (lazy-load playlist UI when Playlists tab is opened)
     showMusic();
     initSearchTabsUI();
+    // Warm shared playlist index asynchronously from storage repo for instant Search tab results
+    setTimeout(() => { fetchSharedPlaylists(false).catch(() => {}); }, 600);
 
     document.getElementById('home-import-oulist-btn')?.addEventListener('click', () => {
       document.getElementById('oulist-file-input')?.click();
     });
   }
 
-  async function renderSharedPlaylists() {
+  async function renderSharedPlaylists(forceRefresh = false) {
     const grid = document.getElementById('home-shared-playlists-grid');
     if (!grid) return;
 
@@ -6288,17 +6458,11 @@
       window._playlistsLazyObserver = null;
     }
 
-    let sharedList = window.__SHARED_PLAYLISTS__ || [];
-    if (sharedList.length === 0) {
-      try {
-        const res = await fetch('playlists/playlists.json');
-        if (res.ok) sharedList = await res.json();
-      } catch (e) {}
-    }
+    const sharedList = await fetchSharedPlaylists(forceRefresh);
 
     grid.innerHTML = '';
     if (sharedList.length === 0) {
-      grid.innerHTML = '<div style="grid-column: 1 / -1; text-align: center; color: rgba(255,255,255,0.4); padding: 30px;">Пока нет общих плейлистов в папке playlists/. Нажмите "Импорт .oulist" выше!</div>';
+      grid.innerHTML = '<div style="grid-column: 1 / -1; text-align: center; color: rgba(255,255,255,0.4); padding: 30px;">Пока нет общих плейлистов в облачном хранилище. Нажмите "Импорт .oulist" выше!</div>';
       return;
     }
 
@@ -6954,26 +7118,17 @@
       }
     };
 
-    // Timeupdate sync with engine
-    engine.audioElement.addEventListener('timeupdate', () => {
-      const cur = engine.audioElement.currentTime;
-      const dur = engine.audioElement.duration || 1;
-
-      if (overlay?.classList.contains('active')) {
+    // Seeked listener attached to both decks so crossfade swaps never break seek sync
+    [engine.deckA, engine.deckB].filter(Boolean).forEach((deck) => {
+      deck.addEventListener('seeked', () => {
+        if (engine.audioElement !== deck) return;
+        window.isLyricsUserScrolling = false;
+        const cur = deck.currentTime || 0;
+        const dur = deck.duration || 1;
         const fill = document.getElementById('lyrics-progress-fill');
         if (fill) fill.style.width = `${(cur / dur) * 100}%`;
-        updateActiveLyric(cur);
-      } else if (document.getElementById('fullscreen-player')?.classList.contains('active')) {
-        updateActiveLyric(cur);
-      } else {
-        updateActiveLyric(cur);
-      }
-    });
-
-    engine.audioElement.addEventListener('seeked', () => {
-      window.isLyricsUserScrolling = false;
-      const cur = engine.audioElement.currentTime;
-      updateActiveLyric(cur, true);
+        updateActiveLyric(cur, true);
+      });
     });
   }
 

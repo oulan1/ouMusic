@@ -756,13 +756,16 @@
   position: relative;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 38vh 0 40vh 0;
   display: flex;
   flex-direction: column;
   gap: 30px;
   text-align: left;
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   scrollbar-width: none;
+  transform: translateZ(0);
+  will-change: scroll-position;
   mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
   -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
 }
@@ -771,24 +774,25 @@
   display: none;
 }
 
-/* Level 3: Inactive Lines (Upcoming) - Uniform Font Size so words never jump or re-wrap */
+/* Level 3: Inactive Lines (Upcoming) - Uniform Font Size & Weight so words NEVER jump, reflow or re-wrap */
 .lyric-line {
   font-family: var(--font-family-ys), -apple-system, BlinkMacSystemFont, "Montserrat", sans-serif !important;
   font-size: 2.25rem !important;
-  font-weight: 750 !important;
-  color: rgba(255, 255, 255, 0.22) !important;
-  opacity: 0.30 !important;
+  font-weight: 800 !important;
+  color: rgba(255, 255, 255, 0.24) !important;
+  opacity: 0.34 !important;
   cursor: pointer;
   padding: 8px 18px;
   border-radius: 16px;
-  transition: color 0.35s ease, opacity 0.35s ease, transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  contain: layout style;
+  transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1), transform 0.56s cubic-bezier(0.22, 1, 0.36, 1) !important;
   line-height: 1.32 !important;
   letter-spacing: -0.4px;
   user-select: text;
   -webkit-user-select: text;
   text-align: left;
   transform-origin: left center;
-  transform: scale(0.98);
+  transform: translate3d(0, 0, 0) scale(0.975);
   width: 100%;
   border: 1px solid transparent;
   word-break: break-word;
@@ -798,47 +802,50 @@
 }
 
 [data-theme="light"] .lyric-line {
-  color: rgba(0, 0, 0, 0.22) !important;
-  opacity: 0.32 !important;
+  color: rgba(0, 0, 0, 0.24) !important;
+  opacity: 0.36 !important;
 }
 
-/* Past lines: smooth fade out & shrink upwards, hidden until user scrolls */
+/* Past lines: smooth GPU fade out & float upwards, revealed when user scrolls */
 .lyric-line.past {
   opacity: 0 !important;
-  transform: scale(0.92) translateY(-18px) !important;
+  transform: translate3d(0, -14px, 0) scale(0.94) !important;
   pointer-events: none;
+  will-change: transform, opacity;
 }
 
 /* When user is actively scrolling manually with mousewheel or touch, past lines smoothly reappear */
 .lyrics-scroll-container.user-scrolling .lyric-line.past {
-  opacity: 0.35 !important;
-  transform: scale(1.0) translateY(0) !important;
+  opacity: 0.36 !important;
+  transform: translate3d(0, 0, 0) scale(0.985) !important;
   pointer-events: auto;
 }
 
-/* Level 2: Line immediately below active - same font size, brighter & clear, zero line jumping */
+/* Level 2: Line immediately below active - uniform weight, brighter, smooth ease */
 .lyric-line.near-1 {
-  color: rgba(255, 255, 255, 0.65) !important;
-  opacity: 0.72 !important;
+  color: rgba(255, 255, 255, 0.68) !important;
+  opacity: 0.74 !important;
   font-size: 2.25rem !important;
   font-weight: 800 !important;
-  transform: scale(1.0) !important;
+  transform: translate3d(0, 0, 0) scale(1.0) !important;
   text-shadow: none !important;
+  will-change: transform, opacity;
 }
 
 [data-theme="light"] .lyric-line.near-1 {
   color: rgba(0, 0, 0, 0.62) !important;
-  opacity: 0.72 !important;
+  opacity: 0.74 !important;
 }
 
-/* Level 1: Main Active Line - Pure White, boldest, crisp drop shadow, zero line jumps */
+/* Level 1: Main Active Line - Pure crisp White, GPU scale without text-shadow repaint lag */
 .lyric-line.active {
   color: #FFFFFF !important;
-  font-weight: 850 !important;
+  font-weight: 800 !important;
   font-size: 2.25rem !important;
   opacity: 1.0 !important;
-  transform: scale(1.04) translateY(0) !important;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85) !important;
+  transform: translate3d(0, 0, 0) scale(1.04) !important;
+  text-shadow: none !important;
+  will-change: transform, opacity;
 }
 
 [data-theme="light"] .lyric-line.active {
@@ -1635,71 +1642,79 @@
   }
 
   .lyrics-scroll-container {
-    padding: 30px 10px 140px 10px !important;
-    gap: 22px !important;
+    padding: 24px 10px 140px 10px !important;
+    gap: 20px !important;
     text-align: center !important;
+    overscroll-behavior: contain !important;
+    scroll-behavior: auto !important;
     mask-image: none !important;
     -webkit-mask-image: none !important;
+    transform: translateZ(0) !important;
+    will-change: scroll-position !important;
   }
 
-  /* Mobile Lyrics Hierarchy: Uniform font-size (1.72rem) so lines NEVER jump or re-wrap (Image 1 style) */
+  /* Mobile Lyrics Hierarchy: Uniform font-size & weight (1.72rem / 800) so lines NEVER jump, reflow, or stutter */
   .lyric-line {
     text-align: center !important;
     font-size: 1.72rem !important;
-    font-weight: 750 !important;
-    color: rgba(255, 255, 255, 0.22) !important;
-    opacity: 0.30 !important;
+    font-weight: 800 !important;
+    color: rgba(255, 255, 255, 0.24) !important;
+    opacity: 0.34 !important;
     padding: 6px 14px !important;
     line-height: 1.30 !important;
     border-radius: 16px !important;
     width: 100% !important;
     box-sizing: border-box !important;
-    transition: color 0.35s ease, opacity 0.35s ease, transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+    contain: layout style;
+    transition: color 0.46s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.50s cubic-bezier(0.22, 1, 0.36, 1), transform 0.58s cubic-bezier(0.22, 1, 0.36, 1) !important;
     transform-origin: center center !important;
-    transform: scale(0.98) !important;
+    transform: translate3d(0, 0, 0) scale(0.97) !important;
     text-shadow: none !important;
   }
 
   [data-theme="light"] .lyric-line {
-    color: rgba(0, 0, 0, 0.22) !important;
-    opacity: 0.32 !important;
+    color: rgba(0, 0, 0, 0.24) !important;
+    opacity: 0.36 !important;
   }
 
   .lyric-line.past {
     opacity: 0 !important;
-    transform: scale(0.92) translateY(-14px) !important;
+    transform: translate3d(0, -12px, 0) scale(0.94) !important;
     pointer-events: none;
+    will-change: transform, opacity;
   }
 
   .lyrics-scroll-container.user-scrolling .lyric-line.past {
-    opacity: 0.35 !important;
-    transform: scale(1.0) translateY(0) !important;
+    opacity: 0.36 !important;
+    transform: translate3d(0, 0, 0) scale(0.985) !important;
     pointer-events: auto;
   }
 
-  /* Near-1: Line below active - same font size, brighter, zero line jumps */
+  /* Near-1: Line below active - uniform weight, brighter, zero line jumps */
   .lyric-line.near-1 {
     font-size: 1.72rem !important;
     font-weight: 800 !important;
-    color: rgba(255, 255, 255, 0.65) !important;
-    opacity: 0.72 !important;
-    transform: scale(1.0) !important;
+    color: rgba(255, 255, 255, 0.68) !important;
+    opacity: 0.74 !important;
+    transform: translate3d(0, 0, 0) scale(1.0) !important;
     text-shadow: none !important;
+    will-change: transform, opacity;
   }
 
   [data-theme="light"] .lyric-line.near-1 {
-    color: rgba(0, 0, 0, 0.6) !important;
-    opacity: 0.72 !important;
+    color: rgba(0, 0, 0, 0.62) !important;
+    opacity: 0.74 !important;
   }
 
-  /* Active Line: Main line - Pure White, largest weight, subtle 1.04 scale, zero jumping */
+  /* Active Line: Pure White, uniform weight, fluid GPU scale without repaint shadow */
   .lyric-line.active {
     font-size: 1.72rem !important;
-    font-weight: 850 !important;
+    font-weight: 800 !important;
     color: #FFFFFF !important;
     opacity: 1.0 !important;
-    transform: scale(1.04) !important;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75) !important;
+    transform: translate3d(0, 0, 0) scale(1.04) !important;
+    text-shadow: none !important;
+    will-change: transform, opacity;
   }
 
   [data-theme="light"] .lyric-line.active {
@@ -1708,7 +1723,7 @@
   }
 }
 
-/* Floating Bottom Mini-Player Bar in Karaoke (Screenshot 1) */
+/* Floating Bottom Mini-Player Bar in Karaoke (zero blur thrash over scrolling lyrics) */
 .lyrics-bottom-mini-bar {
   position: absolute;
   bottom: 18px;
@@ -1717,10 +1732,10 @@
   height: 60px;
   max-width: 480px;
   margin: 0 auto;
-  background: rgba(24, 25, 32, 0.96);
+  background: rgba(20, 21, 28, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-radius: 16px;
   display: flex;
   align-items: center;
