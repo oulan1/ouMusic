@@ -25,6 +25,8 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
   const STORAGE_KEY_LAST_SYNC = 'oumusic_gh_last_sync';
   const STORAGE_KEY_SHA = 'oumusic_gh_sha';
   const STORAGE_KEY_DIRTY = 'oumusic_sync_dirty';
+  const STORAGE_KEY_DELETED_MANUAL = 'oumusic_deleted_manual_ids';
+  const STORAGE_KEY_SYNCED_MANUAL = 'oumusic_synced_manual_files';
 
   const REPO_NAME = 'oumusic-sync';
   const DATA_FILE_PATH = 'account-data.json';
@@ -39,6 +41,54 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
     return btoa(encodeURIComponent(str).replace(/%([0-9A-F]{2})/g, (match, p1) => {
       return String.fromCharCode(parseInt(p1, 16));
     }));
+  }
+
+  function arrayBufferToBase64(buffer) {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+    }
+    return btoa(chunks.join(''));
+  }
+
+  function sanitizeManualSyncFilename(trackId) {
+    const clean = String(trackId || 'track').replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_').slice(0, 96) || 'track';
+    return `manual_tracks/${clean}.oump3`;
+  }
+
+  function getDeletedManualIds() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_DELETED_MANUAL);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveDeletedManualIds(ids) {
+    try {
+      const unique = Array.from(new Set((ids || []).filter(Boolean)));
+      localStorage.setItem(STORAGE_KEY_DELETED_MANUAL, JSON.stringify(unique));
+    } catch (e) {}
+  }
+
+  function getSyncedManualFilesMap() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_SYNCED_MANUAL);
+      const obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object') ? obj : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveSyncedManualFilesMap(obj) {
+    try {
+      localStorage.setItem(STORAGE_KEY_SYNCED_MANUAL, JSON.stringify(obj || {}));
+    } catch (e) {}
   }
 
   function base64ToUtf8(str) {
@@ -456,19 +506,32 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
         }
       } catch (e) {}
 
-      // 5. Manual Local Tracks Metadata
+      // 5. Manual Local Tracks Metadata (lightweight only; binaries stored individually in manual_tracks/<id>.oump3)
+      const deletedManualSet = new Set(getDeletedManualIds());
       try {
         if (typeof window.getAllTracksMetadata === 'function') {
           const allMeta = await window.getAllTracksMetadata();
-          manualTracks = allMeta.filter(t => t && t.isLocal);
+          manualTracks = allMeta.filter(t => t && t.isLocal && !deletedManualSet.has(t.id));
         } else {
           const allMeta = await idbGetAll('tracks_metadata');
-          manualTracks = allMeta.filter(t => t && t.isLocal);
+          manualTracks = allMeta.filter(t => t && t.isLocal && !deletedManualSet.has(t.id));
         }
       } catch (e) {}
       if (manualTracks.length === 0 && Array.isArray(window.catalogTracks)) {
-        manualTracks = window.catalogTracks.filter(t => t && t.isLocal);
+        manualTracks = window.catalogTracks.filter(t => t && t.isLocal && !deletedManualSet.has(t.id));
       }
+      manualTracks = manualTracks.map((t) => ({
+        id: t.id,
+        filename: t.filename || `${t.id}.oump3`,
+        title: t.title || 'Без названия',
+        artist: t.artist || 'Неизвестный исполнитель',
+        duration: Number(t.duration) || 180,
+        isLocal: true,
+        isUploadedLocal: t.isUploadedLocal !== false,
+        isExplicit: !!(t.isExplicit || t.explicit),
+        thumbBase64: (typeof t.thumbBase64 === 'string' && t.thumbBase64.length < 180000) ? t.thumbBase64 : '',
+        syncPath: t.syncPath || sanitizeManualSyncFilename(t.id)
+      }));
 
       // Calculate total playback stats
       let histSecs = 0;
@@ -512,6 +575,7 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
         history: history || [],
         blacklist: blacklist || [],
         manualTracks: manualTracks || [],
+        deletedManualTrackIds: getDeletedManualIds(),
         settings: settings,
         stats: stats
       };
@@ -612,13 +676,26 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
       const remoteBl = Array.isArray(remote.blacklist) ? remote.blacklist : [];
       const mergedBl = Array.from(new Set([...localBl, ...remoteBl]));
 
-      // 5. Manual Tracks merge
+      // 5. Manual Tracks merge (respecting deletedManualTrackIds)
+      const deletedManualSet = new Set([
+        ...(Array.isArray(local.deletedManualTrackIds) ? local.deletedManualTrackIds : []),
+        ...(Array.isArray(remote.deletedManualTrackIds) ? remote.deletedManualTrackIds : []),
+        ...getDeletedManualIds()
+      ]);
       const trackMap = new Map();
       const localTracks = Array.isArray(local.manualTracks) ? local.manualTracks : [];
       const remoteTracks = Array.isArray(remote.manualTracks) ? remote.manualTracks : [];
 
-      localTracks.forEach((t) => { if (t && t.id) trackMap.set(t.id, t); });
-      remoteTracks.forEach((t) => { if (t && t.id && !trackMap.has(t.id)) trackMap.set(t.id, t); });
+      localTracks.forEach((t) => {
+        if (t && t.id && !deletedManualSet.has(t.id)) {
+          trackMap.set(t.id, Object.assign({ syncPath: sanitizeManualSyncFilename(t.id) }, t));
+        }
+      });
+      remoteTracks.forEach((t) => {
+        if (t && t.id && !deletedManualSet.has(t.id) && !trackMap.has(t.id)) {
+          trackMap.set(t.id, Object.assign({ syncPath: sanitizeManualSyncFilename(t.id) }, t));
+        }
+      });
       const mergedManualTracks = Array.from(trackMap.values());
 
       // 6. Settings merge
@@ -682,6 +759,7 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
         history: mergedHist,
         blacklist: mergedBl,
         manualTracks: mergedManualTracks,
+        deletedManualTrackIds: Array.from(deletedManualSet),
         settings: mergedSettings,
         stats: mergedStats
       };
@@ -751,12 +829,27 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
         }
       }
 
-      // 4. Manual Local Tracks
+      // 4. Manual Local Tracks & deletions
+      if (Array.isArray(data.deletedManualTrackIds)) {
+        const mergedDel = Array.from(new Set([...getDeletedManualIds(), ...data.deletedManualTrackIds]));
+        saveDeletedManualIds(mergedDel);
+        for (const delTid of data.deletedManualTrackIds) {
+          await idbDelete('tracks_metadata', delTid);
+          await idbDelete('offline_tracks', delTid);
+          if (Array.isArray(window.catalogTracks)) {
+            const idx = window.catalogTracks.findIndex(x => x && x.id === delTid);
+            if (idx >= 0) window.catalogTracks.splice(idx, 1);
+          }
+        }
+      }
       if (Array.isArray(data.manualTracks)) {
         try {
+          const delSet = new Set(getDeletedManualIds());
           for (const tr of data.manualTracks) {
-            if (tr && tr.id) {
+            if (tr && tr.id && !delSet.has(tr.id)) {
               tr.isLocal = true;
+              tr.isUploadedLocal = tr.isUploadedLocal !== false;
+              if (!tr.syncPath) tr.syncPath = sanitizeManualSyncFilename(tr.id);
               if (typeof window.saveTrackMetadata === 'function') {
                 await window.saveTrackMetadata(tr);
               } else {
@@ -773,13 +866,11 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
         } catch (e) {}
       }
 
-      // 5. Blacklist
+      // 5. Blacklist (write directly to IndexedDB without triggering scheduleSync loop)
       if (Array.isArray(data.blacklist)) {
         try {
           localStorage.setItem('ou_blacklist_track_ids', JSON.stringify(data.blacklist));
-          if (typeof window.saveSetting === 'function') {
-            await window.saveSetting('blacklist_track_ids', data.blacklist);
-          }
+          await idbPutAll('settings', [{ key: 'blacklist_track_ids', val: data.blacklist }]);
         } catch (e) {}
       }
 
@@ -886,21 +977,170 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
         .filter((t) => t && t.id)
         .map((t) => t.id)
         .sort();
+      const normDeletedManual = (Array.isArray(data.deletedManualTrackIds) ? [...data.deletedManualTrackIds] : []).sort();
       const normBlacklist = Array.isArray(data.blacklist) ? [...data.blacklist].sort() : [];
+      // Important-only fields determine automatic background pushes (history/stats piggyback on important pushes only)
       return JSON.stringify({
         likes: normLikes,
         playlists: normPlaylists,
-        history: normHistory,
         blacklist: normBlacklist,
         manualTracks: normManual,
-        settings: data.settings || {},
-        stats: {
-          totalSeconds: Number(data.stats?.totalSeconds || 0),
-          totalPlays: Number(data.stats?.totalPlays || 0),
-          monthKey: data.stats?.monthKey || '',
-          monthSeconds: Number(data.stats?.monthSeconds || 0)
-        }
+        deletedManualTrackIds: normDeletedManual,
+        settings: data.settings || {}
       });
+    },
+
+    markManualTrackDeleted(trackId) {
+      if (!trackId) return;
+      const list = getDeletedManualIds();
+      if (!list.includes(trackId)) {
+        list.push(trackId);
+        saveDeletedManualIds(list);
+      }
+      const syncedMap = getSyncedManualFilesMap();
+      if (syncedMap[trackId]) {
+        syncedMap[trackId]._deleted = true;
+        saveSyncedManualFilesMap(syncedMap);
+      }
+    },
+
+    async syncManualTrackBinaries(token, ownerLogin, manualTracks, deletedManualIds) {
+      const syncedMap = getSyncedManualFilesMap();
+      const offRecords = await idbGetAll('offline_tracks');
+      const offMap = new Map(offRecords.filter(r => r && r.id).map(r => [r.id, r]));
+
+      // 1. Upload each unsynced local .oump3 as an individual file under manual_tracks/<id>.oump3
+      for (const tr of (manualTracks || [])) {
+        if (!tr || !tr.id) continue;
+        const remotePath = tr.syncPath || sanitizeManualSyncFilename(tr.id);
+        tr.syncPath = remotePath;
+        if (syncedMap[tr.id] && syncedMap[tr.id].sha && !syncedMap[tr.id]._deleted) {
+          continue;
+        }
+        const offRec = offMap.get(tr.id);
+        if (!offRec) continue;
+
+        let blobToUpload = offRec.oump3Blob || null;
+        if (!blobToUpload && offRec.audioBlob && typeof window.buildOump3Container === 'function') {
+          try {
+            blobToUpload = await window.buildOump3Container({
+              title: tr.title || 'Без названия',
+              artist: tr.artist || 'Неизвестный исполнитель',
+              duration: tr.duration || 180,
+              isExplicit: !!tr.isExplicit,
+              hasLyrics: !!(offRec.lyricsText || offRec.lrcText),
+              hasInstrumental: false,
+              thumbBase64: tr.thumbBase64 || '',
+              audioBlob: offRec.audioBlob,
+              lyricsText: offRec.lyricsText || offRec.lrcText || ''
+            });
+          } catch (e) {}
+        }
+        if (!(blobToUpload instanceof Blob)) continue;
+
+        // GitHub Contents API has a ~100MB limit; skip overly huge blobs safely with warning
+        if (blobToUpload.size > 95 * 1024 * 1024) {
+          console.warn('[CloudSync] Skipping .oump3 over 95MB:', tr.id);
+          continue;
+        }
+
+        const fileUrl = `https://api.github.com/repos/${ownerLogin}/${REPO_NAME}/contents/${remotePath}`;
+        let existingSha = '';
+        try {
+          const headRes = await fetch(fileUrl, {
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Accept': 'application/vnd.github.v3+json'
+            }
+          });
+          if (headRes.ok) {
+            const info = await headRes.json();
+            existingSha = info.sha || '';
+            if (existingSha) {
+              syncedMap[tr.id] = { sha: existingSha, path: remotePath };
+              continue;
+            }
+          }
+        } catch (e) {}
+
+        const buf = await blobToUpload.arrayBuffer();
+        const b64 = arrayBufferToBase64(buf);
+        const putRes = await fetch(fileUrl, {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github.v3+json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            message: `Sync manual track ${tr.id} [skip ci]`,
+            content: b64
+          })
+        });
+        if (putRes.ok) {
+          const putData = await putRes.json().catch(() => ({}));
+          syncedMap[tr.id] = {
+            sha: (putData.content && putData.content.sha) || 'synced',
+            path: remotePath
+          };
+        }
+      }
+
+      // 2. Delete removed manual .oump3 files from repo
+      for (const delId of (deletedManualIds || [])) {
+        const entry = syncedMap[delId];
+        if (entry && entry._purged) continue;
+        const remotePath = (entry && entry.path) || sanitizeManualSyncFilename(delId);
+        const fileUrl = `https://api.github.com/repos/${ownerLogin}/${REPO_NAME}/contents/${remotePath}`;
+        try {
+          const getRes = await fetch(fileUrl, {
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Accept': 'application/vnd.github.v3+json'
+            }
+          });
+          if (getRes.ok) {
+            const info = await getRes.json();
+            if (info && info.sha) {
+              await fetch(fileUrl, {
+                method: 'DELETE',
+                headers: {
+                  'Authorization': `Bearer ${token}`,
+                  'Accept': 'application/vnd.github.v3+json',
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  message: `Remove manual track ${delId} [skip ci]`,
+                  sha: info.sha
+                })
+              });
+            }
+          }
+          syncedMap[delId] = { _purged: true, path: remotePath };
+        } catch (e) {}
+      }
+
+      saveSyncedManualFilesMap(syncedMap);
+    },
+
+    async downloadManualTrackBuffer(track) {
+      if (!track || !track.id || !this.isLoggedIn()) return null;
+      const token = this.getToken();
+      const user = this.getUser();
+      const remotePath = track.syncPath || sanitizeManualSyncFilename(track.id);
+      const url = `https://api.github.com/repos/${user.login}/${REPO_NAME}/contents/${remotePath}`;
+      try {
+        const res = await fetch(url, {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github.raw'
+          }
+        });
+        if (!res.ok) return null;
+        return await res.arrayBuffer();
+      } catch (e) {
+        return null;
+      }
     },
 
     scheduleSync() {
@@ -933,7 +1173,9 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
 
       const pullOnly = !!(options && options.pullOnly) && !isManual && !this.hasDirtyChanges();
       isSyncInProgress = true;
-      this.setStatusText('Синхронизация с GitHub...');
+      if (!pullOnly) {
+        this.setStatusText('Синхронизация с GitHub...');
+      }
 
       const token = this.getToken();
       const user = this.getUser();
@@ -949,7 +1191,8 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
           }
         });
 
-        let currentSha = this.getFileSha();
+        const prevSha = this.getFileSha();
+        let currentSha = prevSha;
         let remoteData = null;
 
         if (checkRes.ok) {
@@ -959,6 +1202,12 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
             const raw = base64ToUtf8(fileInfo.content || '');
             remoteData = JSON.parse(raw);
           } catch (e) {}
+        }
+
+        // In pullOnly startup check: if remote SHA matches already-known SHA and local isn't dirty, stop silently without rewriting lastSyncTime
+        if (pullOnly && remoteData && currentSha && prevSha && currentSha === prevSha) {
+          this.setStatusText(`Синхронизировано: ${this.formatTimeAgo(this.getLastSyncTime())}`);
+          return;
         }
 
         // 2. Collect local data
@@ -974,56 +1223,65 @@ if(typeof globalThis!=='undefined'){globalThis.qrcode=qrcode;}
           await this.applyDataLocally(finalData);
         }
 
-        // 4. Push ONLY when data actually changed and push is authorized (never spam PUT on passive view/tab switch)
+        // 4. Push ONLY when important changes were marked dirty or user requested manual sync
         const hasAnyMeaningfulData = (
           finalData.likes.length > 0 ||
           finalData.playlists.length > 0 ||
-          finalData.history.length > 0 ||
+          finalData.manualTracks.length > 0 ||
           Boolean(finalData.settings?.userName) ||
           Boolean(finalData.settings?.userAvatar)
         );
         const remoteNeedsUpdate = remoteData ? (finalDigest !== remoteDigest) : hasAnyMeaningfulData;
-        const canPush = isManual || this.hasDirtyChanges() || (!pullOnly && remoteNeedsUpdate);
+        const canPush = isManual || this.hasDirtyChanges();
+        let didPushOrPullChange = (remoteData && localDigest !== finalDigest);
 
-        if (remoteNeedsUpdate && canPush) {
-          const b64 = utf8ToBase64(JSON.stringify(finalData, null, 2));
-          const bodyPayload = {
-            message: 'Update ouMusic cloud database [skip ci]',
-            content: b64
-          };
-          if (currentSha) {
-            bodyPayload.sha = currentSha;
-          }
+        if (canPush && (isManual || remoteNeedsUpdate || finalData.manualTracks.length > 0 || (finalData.deletedManualTrackIds || []).length > 0)) {
+          // Upload/delete individual custom .oump3 tracks in manual_tracks/ first
+          await this.syncManualTrackBinaries(token, user.login, finalData.manualTracks, finalData.deletedManualTrackIds);
 
-          const putRes = await fetch(fileUrl, {
-            method: 'PUT',
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'Accept': 'application/vnd.github.v3+json',
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(bodyPayload)
-          });
+          if (remoteNeedsUpdate || isManual) {
+            const b64 = utf8ToBase64(JSON.stringify(finalData, null, 2));
+            const bodyPayload = {
+              message: 'Update ouMusic cloud database [skip ci]',
+              content: b64
+            };
+            if (currentSha) {
+              bodyPayload.sha = currentSha;
+            }
 
-          if (!putRes.ok) {
-            const errBody = await putRes.json().catch(() => ({}));
-            throw new Error(errBody.message || `HTTP ${putRes.status}`);
-          }
+            const putRes = await fetch(fileUrl, {
+              method: 'PUT',
+              headers: {
+                'Authorization': `Bearer ${token}`,
+                'Accept': 'application/vnd.github.v3+json',
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify(bodyPayload)
+            });
 
-          const putData = await putRes.json();
-          if (putData.content && putData.content.sha) {
-            this.setFileSha(putData.content.sha);
+            if (!putRes.ok) {
+              const errBody = await putRes.json().catch(() => ({}));
+              throw new Error(errBody.message || `HTTP ${putRes.status}`);
+            }
+
+            const putData = await putRes.json();
+            if (putData.content && putData.content.sha) {
+              this.setFileSha(putData.content.sha);
+            }
+            didPushOrPullChange = true;
           }
           this.markDirty(false);
         } else if (currentSha) {
           this.setFileSha(currentSha);
-          if (!remoteNeedsUpdate) this.markDirty(false);
         }
 
-        const nowIso = new Date().toISOString();
-        this.setLastSyncTime(nowIso);
-
-        this.setStatusText(`Синхронизировано: ${this.formatTimeAgo(nowIso)}`);
+        if (didPushOrPullChange || isManual) {
+          const nowIso = new Date().toISOString();
+          this.setLastSyncTime(nowIso);
+          this.setStatusText(`Синхронизировано: ${this.formatTimeAgo(nowIso)}`);
+        } else {
+          this.setStatusText(`Синхронизировано: ${this.formatTimeAgo(this.getLastSyncTime())}`);
+        }
 
         if (isManual && typeof window.showToast === 'function') {
           window.showToast('Облачная синхронизация завершена успешно');

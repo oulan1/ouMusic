@@ -1379,10 +1379,10 @@
 
 /* Wave pulsating circle */
 .wave-visualizer-container {
-  width: clamp(235px, 38dvh, 360px);
-  height: clamp(235px, 38dvh, 360px);
-  max-width: 82vw;
-  max-height: 82vw;
+  width: clamp(260px, 42dvh, 410px);
+  height: clamp(260px, 42dvh, 410px);
+  max-width: 86vw;
+  max-height: 86vw;
   aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;

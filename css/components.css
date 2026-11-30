@@ -689,28 +689,29 @@
   transition: width 0.4s ease;
 }
 
-/* Tooltip */
-.tooltip-box {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-  background: #2D2D39;
-  color: #FFFFFF;
-  padding: 6px 10px;
-  border-radius: var(--md-shape-corner-small);
-  font-size: 0.75rem;
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s;
-  z-index: 100;
-  box-shadow: var(--md-elevation-2);
+/* Tooltip handled by viewport-clamped #oumusic-verified-popover */
+.badge-verified .tooltip-box {
+  display: none !important;
 }
 
-.badge-verified:hover .tooltip-box,
-.badge-verified:focus .tooltip-box {
-  opacity: 1;
+.oumusic-verified-popover {
+  position: fixed;
+  z-index: 2147483640;
+  background: rgba(34, 34, 46, 0.96);
+  color: #FFFFFF;
+  border: 1px solid rgba(168, 85, 247, 0.38);
+  padding: 9px 13px;
+  border-radius: 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.38;
+  max-width: min(300px, calc(100vw - 24px));
+  text-align: center;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  pointer-events: none;
+  box-sizing: border-box;
 }
 
 /* ==========================================================================
@@ -823,8 +824,8 @@
   top: 35%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 460px;
-  height: 460px;
+  width: 500px;
+  height: 500px;
   border-radius: 50%;
   background: radial-gradient(circle, color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent) 0%, color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent) 40%, transparent 75%);
   pointer-events: none;
@@ -1589,10 +1590,10 @@
 /* Modern Wave Visualizer Center Morph Play & Gestures */
 .wave-visualizer-container {
   position: relative;
-  width: clamp(235px, 38dvh, 360px) !important;
-  height: clamp(235px, 38dvh, 360px) !important;
-  max-width: 82vw;
-  max-height: 82vw;
+  width: clamp(260px, 42dvh, 410px) !important;
+  height: clamp(260px, 42dvh, 410px) !important;
+  max-width: 86vw;
+  max-height: 86vw;
   aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
@@ -1606,12 +1607,27 @@
 }
 
 @media (max-width: 860px) {
+  .wave-home-section {
+    gap: clamp(2px, 0.6dvh, 6px);
+  }
+  .wave-header-center {
+    margin-bottom: 2px;
+  }
+  .wave-badge-live {
+    margin-bottom: 4px;
+    padding: 2px 10px;
+    font-size: 0.66rem;
+  }
+  .wave-display-subtitle {
+    margin-top: 2px;
+    font-size: clamp(0.72rem, 1.5dvh, 0.82rem);
+  }
   .wave-visualizer-container {
-    width: clamp(190px, 30dvh, 275px) !important;
-    height: clamp(190px, 30dvh, 275px) !important;
-    max-width: 74vw;
-    max-height: 74vw;
-    margin: 2px auto !important;
+    width: clamp(230px, 38dvh, 330px) !important;
+    height: clamp(230px, 38dvh, 330px) !important;
+    max-width: 86vw;
+    max-height: 86vw;
+    margin: 0 auto !important;
     touch-action: none !important;
   }
 }

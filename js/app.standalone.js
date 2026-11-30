@@ -302,12 +302,22 @@
     if (!id) return;
     try {
       // 1. Delete from tracks_metadata
+      const isManualLocal = !!(catalogTracks.find(t => t && t.id === id)?.isLocal);
       const metaStore = getStore('tracks_metadata', 'readwrite');
       if (metaStore) metaStore.delete(id);
 
       // 2. Delete from offline_tracks
       const offStore = getStore('offline_tracks', 'readwrite');
       if (offStore) offStore.delete(id);
+
+      if (isManualLocal && window.OUMusicCloudSync) {
+        if (typeof window.OUMusicCloudSync.markManualTrackDeleted === 'function') {
+          window.OUMusicCloudSync.markManualTrackDeleted(id);
+        }
+        if (typeof window.OUMusicCloudSync.scheduleSync === 'function') {
+          window.OUMusicCloudSync.scheduleSync();
+        }
+      }
 
       // 3. Delete from likes
       const likesStore = getStore('likes', 'readwrite');
@@ -553,9 +563,11 @@
           const prevTotal = parseInt(localStorage.getItem('oumusic_total_seconds') || '0', 10) || 0;
           const prevPlays = parseInt(localStorage.getItem('oumusic_total_plays') || '0', 10) || 0;
           const prevMonth = parseInt(localStorage.getItem(mKey) || '0', 10) || 0;
-          localStorage.setItem('oumusic_total_seconds', String(prevTotal + dur));
+          if (dur > 0) {
+            localStorage.setItem('oumusic_total_seconds', String(prevTotal + dur));
+            localStorage.setItem(mKey, String(prevMonth + dur));
+          }
           localStorage.setItem('oumusic_total_plays', String(prevPlays + 1));
-          localStorage.setItem(mKey, String(prevMonth + dur));
         } catch (e) {}
 
         // Remove any previous entries of the same trackId so it moves to the top without duplicates
@@ -584,6 +596,43 @@
         addReq.onerror = () => resolve(false);
       };
       allReq.onerror = () => resolve(false);
+    });
+  }
+
+  async function addPlayedSecondsToHistory(trackId, deltaSeconds = 0) {
+    const addSec = Math.max(0, Math.round(Number(deltaSeconds) || 0));
+    if (!trackId || addSec <= 0) return false;
+    try {
+      const now = new Date();
+      const mKey = `oumusic_month_seconds_${now.getFullYear()}_${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const prevTotal = parseInt(localStorage.getItem('oumusic_total_seconds') || '0', 10) || 0;
+      const prevMonth = parseInt(localStorage.getItem(mKey) || '0', 10) || 0;
+      localStorage.setItem('oumusic_total_seconds', String(prevTotal + addSec));
+      localStorage.setItem(mKey, String(prevMonth + addSec));
+    } catch (e) {}
+
+    return new Promise((resolve) => {
+      const store = getStore('history', 'readwrite');
+      if (!store) return resolve(false);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const records = (req.result || []).filter((r) => r && r.trackId === trackId);
+        records.sort((a, b) => new Date(b.playedAt || 0) - new Date(a.playedAt || 0));
+        if (records.length > 0) {
+          const latest = records[0];
+          latest.durationPlayed = (Math.round(Number(latest.durationPlayed) || 0)) + addSec;
+          try {
+            const putReq = store.put(latest);
+            putReq.onsuccess = () => resolve(true);
+            putReq.onerror = () => resolve(false);
+          } catch (e) {
+            resolve(false);
+          }
+        } else {
+          resolve(true);
+        }
+      };
+      req.onerror = () => resolve(false);
     });
   }
 
@@ -666,38 +715,23 @@
   class MCoreEngine {
     constructor() {
       this.audioCtx = null;
-      this.audioElement = new Audio();
-      this.audioElement.id = 'oumusic-core-audio';
-      this.audioElement.crossOrigin = 'anonymous';
-      this.audioElement.preservesPitch = false;
-      this.audioElement.mozPreservesPitch = false;
-      this.audioElement.webkitPreservesPitch = false;
-      this.audioElement.style.display = 'none';
-      try {
-        if (typeof document !== 'undefined') {
-          if (document.body) {
-            document.body.appendChild(this.audioElement);
-          } else {
-            document.addEventListener('DOMContentLoaded', () => {
-              try {
-                if (document.body && !document.getElementById('oumusic-core-audio')) {
-                  document.body.appendChild(this.audioElement);
-                }
-              } catch (e) {}
-            });
-          }
-        }
-      } catch (e) {}
+      this.audioDecks = [this._createDeckEl('oumusic-core-audio'), this._createDeckEl('oumusic-core-audio-2')];
+      this.activeDeckIdx = 0;
+      this.audioElement = this.audioDecks[0];
+      this._deckFadeTimers = [null, null];
+      this._deckSessionTags = [0, 0];
+      this._pendingFadeInSec = 0;
+      this._crossfadeAutoTriggered = false;
+      this._playedSecsBuffer = 0;
+      this._lastPlayTickMs = 0;
 
       this.activePlaybackRate = 1.0;
       this.activeReverbPercent = 0;
       this.active8DPercent = 0;
       this.isLosslessMode = false;
 
-      this.sourceNode = null;
-      this.vocalRemoverActive = false;
-      this.vocalDryGain = null;
-      this.vocalWetGain = null;
+      this.deckSources = [null, null];
+      this.deckGains = [null, null];
       this.eqFilters = [];
       this.eqGains = [0, 0, 0, 0, 0];
       this.bassBoostNode = null;
@@ -723,16 +757,74 @@
       this.sleepTimerEndTrack = false;
 
       this.onTrackEnd = null;
+      this.onCrossfadeTrigger = null;
       this.onTimeUpdate = null;
       this.onPlayStateChange = null;
 
       this.initListeners();
     }
 
+    _createDeckEl(domId) {
+      const el = new Audio();
+      el.id = domId;
+      el.crossOrigin = 'anonymous';
+      el.preservesPitch = false;
+      el.mozPreservesPitch = false;
+      el.webkitPreservesPitch = false;
+      el.style.display = 'none';
+      try {
+        if (typeof document !== 'undefined') {
+          if (document.body) {
+            document.body.appendChild(el);
+          } else {
+            document.addEventListener('DOMContentLoaded', () => {
+              try {
+                if (document.body && !document.getElementById(domId)) {
+                  document.body.appendChild(el);
+                }
+              } catch (e) {}
+            });
+          }
+        }
+      } catch (e) {}
+      return el;
+    }
+
+    getCrossfadeSeconds() {
+      try {
+        return Math.max(0, Math.min(12, parseInt(localStorage.getItem('oumusic_crossfade') || '0', 10) || 0));
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    _accumulatePlayTick() {
+      if (this._lastPlayTickMs > 0) {
+        const now = Date.now();
+        const dt = Math.max(0, Math.min(2.5, (now - this._lastPlayTickMs) / 1000));
+        this._playedSecsBuffer += dt;
+        this._lastPlayTickMs = now;
+      }
+    }
+
+    consumePlayedSeconds() {
+      this._accumulatePlayTick();
+      if (!this.isPlaying || !this.audioElement || this.audioElement.paused || this.audioElement.ended) {
+        this._lastPlayTickMs = 0;
+      }
+      const whole = Math.floor(this._playedSecsBuffer);
+      this._playedSecsBuffer -= whole;
+      return whole;
+    }
+
     ensureContext() {
       if (!this.audioCtx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        this.audioCtx = new AudioCtx();
+        try {
+          this.audioCtx = new AudioCtx({ latencyHint: 'playback' });
+        } catch (e) {
+          this.audioCtx = new AudioCtx();
+        }
         this.buildGraph();
       }
       if (this.audioCtx.state === 'suspended') {
@@ -742,127 +834,19 @@
 
     buildGraph() {
       const ctx = this.audioCtx;
-      this.sourceNode = ctx.createMediaElementSource(this.audioElement);
+      const mixBus = ctx.createGain();
+      mixBus.gain.value = 1.0;
 
-      // High-Fidelity Mid-Side Vocal Remover Engine (M-Core DSP v2)
-      this.vocalDryGain = ctx.createGain();
-      this.vocalWetGain = ctx.createGain();
-      this.vocalDryGain.gain.value = 1.0;
-      this.vocalWetGain.gain.value = 0.0;
-
-      // 1. Channel Splitter: L (ch 0) and R (ch 1)
-      const splitter = ctx.createChannelSplitter(2);
-      this.sourceNode.connect(splitter);
-
-      // 2. Mid Channel Matrix: M = 0.5 * L + 0.5 * R
-      const gainL_to_M = ctx.createGain(); gainL_to_M.gain.value = 0.5;
-      const gainR_to_M = ctx.createGain(); gainR_to_M.gain.value = 0.5;
-      const midNode = ctx.createGain();
-      splitter.connect(gainL_to_M, 0);
-      splitter.connect(gainR_to_M, 1);
-      gainL_to_M.connect(midNode);
-      gainR_to_M.connect(midNode);
-
-      // 3. Side Channel Matrix: S = 0.5 * L - 0.5 * R (Center Lead Vocals are 100% eliminated here!)
-      const gainL_to_S = ctx.createGain(); gainL_to_S.gain.value = 0.5;
-      const gainR_to_S = ctx.createGain(); gainR_to_S.gain.value = -0.5;
-      const sideNode = ctx.createGain();
-      splitter.connect(gainL_to_S, 0);
-      splitter.connect(gainR_to_S, 1);
-      gainL_to_S.connect(sideNode);
-      gainR_to_S.connect(sideNode);
-
-      // 4. Processed Mid Stream: Mid Bass + Mid Air + Mid Center Vocal (attenuated)
-      const mProcessedNode = ctx.createGain();
-
-      // 4a. Cascaded 24 dB/octave LowPass for pure sub-bass & kick retention without vocal fundamental bleed
-      const bassFilter1 = ctx.createBiquadFilter();
-      bassFilter1.type = 'lowpass';
-      bassFilter1.frequency.value = 135;
-      bassFilter1.Q.value = 0.707;
-      const bassFilter2 = ctx.createBiquadFilter();
-      bassFilter2.type = 'lowpass';
-      bassFilter2.frequency.value = 135;
-      bassFilter2.Q.value = 0.707;
-      const bassGain = ctx.createGain();
-      bassGain.gain.value = 0.95;
-
-      midNode.connect(bassFilter1);
-      bassFilter1.connect(bassFilter2);
-      bassFilter2.connect(bassGain);
-      bassGain.connect(mProcessedNode);
-
-      // 4b. Air HighPass filter for cymbals, shimmer and stereo brilliance
-      const airFilter = ctx.createBiquadFilter();
-      airFilter.type = 'highpass';
-      airFilter.frequency.value = 9000;
-      airFilter.Q.value = 0.707;
-      const airGain = ctx.createGain();
-      airGain.gain.value = 0.30;
-
-      midNode.connect(airFilter);
-      airFilter.connect(airGain);
-      airGain.connect(mProcessedNode);
-
-      // 4c. Mid Vocal Band Notch Filter & Depth Attenuation
-      const vocalNotch1 = ctx.createBiquadFilter();
-      vocalNotch1.type = 'notch';
-      vocalNotch1.frequency.value = 1500;
-      vocalNotch1.Q.value = 1.4;
-
-      const vocalNotch2 = ctx.createBiquadFilter();
-      vocalNotch2.type = 'notch';
-      vocalNotch2.frequency.value = 2800;
-      vocalNotch2.Q.value = 2.0;
-
-      const vocalBandGain = ctx.createGain();
-      vocalBandGain.gain.value = 0.0; // depth = 100% -> vocal band fully eliminated
-
-      midNode.connect(vocalNotch1);
-      vocalNotch1.connect(vocalNotch2);
-      vocalNotch2.connect(vocalBandGain);
-      vocalBandGain.connect(mProcessedNode);
-
-      // 5. High-Fidelity Stereo Reconstruction Matrix:
-      // Left Out  = M_processed + S
-      // Right Out = M_processed - S
-      // Mono Sum  = (M_processed + S) + (M_processed - S) = 2 * M_processed (NEVER cancels out!)
-      // Stereo Diff = (M_processed + S) - (M_processed - S) = 2 * S (100% full stereo imaging!)
-      const merger = ctx.createChannelMerger(2);
-      const sideInverter = ctx.createGain();
-      sideInverter.gain.value = -1.0;
-      sideNode.connect(sideInverter);
-
-      // Left Channel
-      mProcessedNode.connect(merger, 0, 0);
-      sideNode.connect(merger, 0, 0);
-
-      // Right Channel
-      mProcessedNode.connect(merger, 0, 1);
-      sideInverter.connect(merger, 0, 1);
-
-      // 6. Master Makeup Gain
-      const makeupGain = ctx.createGain();
-      makeupGain.gain.value = 1.15;
-      merger.connect(makeupGain);
-      makeupGain.connect(this.vocalWetGain);
-
-      this.sourceNode.connect(this.vocalDryGain);
-
-      // Save references for live tuning
-      this.vocalBassFilter1 = bassFilter1;
-      this.vocalBassFilter2 = bassFilter2;
-      this.vocalBassGain = bassGain;
-      this.vocalAirFilter = airFilter;
-      this.vocalAirGain = airGain;
-      this.vocalBandGain = vocalBandGain;
-      this.vocalNotchFilter1 = vocalNotch1;
-      this.vocalNotchFilter2 = vocalNotch2;
-      this.vocalMakeupGain = makeupGain;
-
-      const postVocal = ctx.createGain();
-      this.vocalDryGain.connect(postVocal);
-      this.vocalWetGain.connect(postVocal);
+      // Clean Dual-Deck Source Matrix (zero phase-splitting vocal-remover overhead or noise)
+      this.deckSources = this.audioDecks.map((deck, idx) => {
+        const srcNode = ctx.createMediaElementSource(deck);
+        const gainNode = ctx.createGain();
+        gainNode.gain.setValueAtTime(idx === this.activeDeckIdx ? 1.0 : 0.0, ctx.currentTime);
+        srcNode.connect(gainNode);
+        gainNode.connect(mixBus);
+        this.deckGains[idx] = gainNode;
+        return srcNode;
+      });
 
       // 5-band EQ
       const freqs = [60, 230, 910, 3600, 14000];
@@ -875,7 +859,7 @@
         return filter;
       });
 
-      let lastNode = postVocal;
+      let lastNode = mixBus;
       this.eqFilters.forEach((f) => {
         lastNode.connect(f);
         lastNode = f;
@@ -889,7 +873,7 @@
       lastNode.connect(this.bassBoostNode);
       lastNode = this.bassBoostNode;
 
-      // Reverb Convolver (Lazy connection: saves massive mobile CPU by skipping 96k stereo FFT convolution when reverb is 0)
+      // Reverb Convolver (Lazy connection: bypassed completely when 0%)
       this.reverbNode = ctx.createConvolver();
       this.reverbNode.buffer = this.makeImpulse(2.0, 2.0);
       this.reverbDryGain = ctx.createGain();
@@ -905,7 +889,7 @@
       this.reverbDryGain.connect(postReverb);
       this.postReverbNode = postReverb;
 
-      // 8D Spatial Audio: Panner + Head-Shadow Lowpass Filter for authentic 360 binaural rotation
+      // 8D Spatial Audio: Panner + Head-Shadow Lowpass Filter
       this.spatialFilter = ctx.createBiquadFilter();
       this.spatialFilter.type = 'lowpass';
       this.spatialFilter.frequency.value = 20000;
@@ -920,16 +904,16 @@
         postReverb.connect(this.spatialFilter);
       }
 
-      // Loudness Normalizer (DynamicsCompressor + Target Loudness Gain)
+      // Transparent Soft-Knee Dynamics (no aggressive -24dB/12:1 pumping noise floor on mobile)
       this.compressorNode = ctx.createDynamicsCompressor();
-      this.compressorNode.threshold.value = -24;
-      this.compressorNode.knee.value = 30;
-      this.compressorNode.ratio.value = 12;
-      this.compressorNode.attack.value = 0.003;
+      this.compressorNode.threshold.value = -12;
+      this.compressorNode.knee.value = 24;
+      this.compressorNode.ratio.value = 2.0;
+      this.compressorNode.attack.value = 0.012;
       this.compressorNode.release.value = 0.25;
 
       this.normalizerGainNode = ctx.createGain();
-      this.normalizerGainNode.gain.setValueAtTime(0.85, ctx.currentTime);
+      this.normalizerGainNode.gain.setValueAtTime(1.0, ctx.currentTime);
 
       this.spatialFilter.connect(this.compressorNode);
       this.compressorNode.connect(this.normalizerGainNode);
@@ -965,109 +949,211 @@
     }
 
     initListeners() {
-      // Buffering state listeners for smooth visual feedback
-      this.audioElement.addEventListener('waiting', () => {
-        if (typeof window.setPlayerBufferingState === 'function') window.setPlayerBufferingState(true);
-      });
-      this.audioElement.addEventListener('playing', () => {
-        if (typeof window.setPlayerBufferingState === 'function') window.setPlayerBufferingState(false);
-      });
-      this.audioElement.addEventListener('canplay', () => {
-        if (typeof window.setPlayerBufferingState === 'function') window.setPlayerBufferingState(false);
-      });
+      this.audioDecks.forEach((deck, idx) => {
+        const isCurrentDeck = () => idx === this.activeDeckIdx;
 
-      this.audioElement.addEventListener('timeupdate', () => {
-        const curT = this.audioElement.currentTime || 0;
-        const durT = this.audioElement.duration || 0;
-        // When 65% through current track, guarantee next track is preloaded for zero-latency transition
-        if (durT > 0 && curT / durT > 0.65 && !this._preloadedForCurrent) {
-          this._preloadedForCurrent = true;
-          if (typeof window.scheduleNextTrackPreload === 'function') {
-            window.scheduleNextTrackPreload();
+        deck.addEventListener('waiting', () => {
+          if (!isCurrentDeck()) return;
+          this._accumulatePlayTick();
+          this._lastPlayTickMs = 0;
+          if (typeof window.setPlayerBufferingState === 'function') window.setPlayerBufferingState(true);
+        });
+        deck.addEventListener('playing', () => {
+          if (!isCurrentDeck()) return;
+          this._lastPlayTickMs = Date.now();
+          if (typeof window.setPlayerBufferingState === 'function') window.setPlayerBufferingState(false);
+        });
+        deck.addEventListener('canplay', () => {
+          if (!isCurrentDeck()) return;
+          if (typeof window.setPlayerBufferingState === 'function') window.setPlayerBufferingState(false);
+        });
+
+        deck.addEventListener('timeupdate', () => {
+          if (!isCurrentDeck()) return;
+          if (!deck.paused && !deck.ended) {
+            if (this._lastPlayTickMs > 0) this._accumulatePlayTick();
+            else this._lastPlayTickMs = Date.now();
           }
-        }
-        if (this.onTimeUpdate) {
-          this.onTimeUpdate(this.audioElement.currentTime, this.audioElement.duration || 0);
-        }
-        if (typeof window !== 'undefined' && window.OUMUSIC_RPC) {
-          window.OUMUSIC_RPC.currentTime = this.audioElement.currentTime || 0;
-          if (this.audioElement.duration && !isNaN(this.audioElement.duration) && this.audioElement.duration > 0) {
-            window.OUMUSIC_RPC.duration = this.audioElement.duration;
+
+          const curT = deck.currentTime || 0;
+          const durT = deck.duration || 0;
+
+          // Preload next track at 65%
+          if (durT > 0 && curT / durT > 0.65 && !this._preloadedForCurrent) {
+            this._preloadedForCurrent = true;
+            if (typeof window.scheduleNextTrackPreload === 'function') {
+              window.scheduleNextTrackPreload();
+            }
           }
-        }
-      });
-      this.audioElement.addEventListener('durationchange', () => {
-        if (typeof updateOUMusicRPC === 'function') {
-          updateOUMusicRPC({
-            duration: this.audioElement.duration || 0,
-            currentTime: this.audioElement.currentTime || 0
-          });
-        }
-      });
-      this.audioElement.addEventListener('loadedmetadata', () => {
-        if (typeof updateOUMusicRPC === 'function') {
-          updateOUMusicRPC({
-            duration: this.audioElement.duration || 0,
-            currentTime: this.audioElement.currentTime || 0
-          });
-        }
-      });
-      this.audioElement.addEventListener('ended', () => {
-        if (this.sleepTimerEndTrack) {
-          this.sleepTimerEndTrack = false;
-          this.softPause();
-          return;
-        }
-        if (this.onTrackEnd) this.onTrackEnd();
-      });
-      this.audioElement.addEventListener('play', () => {
-        this.isPlaying = true;
-        this.applyActiveFX();
-        if (this.onPlayStateChange) this.onPlayStateChange(true);
-        if (typeof updateOUMusicRPC === 'function') {
-          updateOUMusicRPC({
-            paused: false,
-            currentTime: this.audioElement.currentTime,
-            duration: this.audioElement.duration || 0
-          });
-        }
-      });
-      this.audioElement.addEventListener('pause', () => {
-        if (this._isSwitchingTrack) return;
-        this.isPlaying = false;
-        if (this.onPlayStateChange) this.onPlayStateChange(false);
-        if (typeof updateOUMusicRPC === 'function') {
-          updateOUMusicRPC({
-            paused: true,
-            currentTime: this.audioElement.currentTime,
-            duration: this.audioElement.duration || 0
-          });
-        }
-      });
-      this.audioElement.addEventListener('seeked', () => {
-        if (typeof updateOUMusicRPC === 'function') {
-          updateOUMusicRPC({
-            currentTime: this.audioElement.currentTime,
-            duration: this.audioElement.duration || 0
-          });
-        }
+
+          // Auto-trigger Crossfade N seconds before track end
+          const cfSec = this.getCrossfadeSeconds();
+          if (
+            cfSec > 0 &&
+            this.isPlaying &&
+            !deck.paused &&
+            !this._crossfadeAutoTriggered &&
+            durT > cfSec + 1.5 &&
+            (durT - curT) <= cfSec
+          ) {
+            this._crossfadeAutoTriggered = true;
+            if (typeof this.onCrossfadeTrigger === 'function') {
+              this.onCrossfadeTrigger();
+            }
+          }
+
+          if (this.onTimeUpdate) {
+            this.onTimeUpdate(curT, durT);
+          }
+          if (typeof window !== 'undefined' && window.OUMUSIC_RPC) {
+            window.OUMUSIC_RPC.currentTime = curT;
+            if (durT && !isNaN(durT) && durT > 0) {
+              window.OUMUSIC_RPC.duration = durT;
+            }
+          }
+        });
+
+        deck.addEventListener('durationchange', () => {
+          if (!isCurrentDeck()) return;
+          if (typeof updateOUMusicRPC === 'function') {
+            updateOUMusicRPC({
+              duration: deck.duration || 0,
+              currentTime: deck.currentTime || 0
+            });
+          }
+        });
+        deck.addEventListener('loadedmetadata', () => {
+          if (!isCurrentDeck()) return;
+          if (typeof updateOUMusicRPC === 'function') {
+            updateOUMusicRPC({
+              duration: deck.duration || 0,
+              currentTime: deck.currentTime || 0
+            });
+          }
+        });
+        deck.addEventListener('ended', () => {
+          if (!isCurrentDeck()) return;
+          this._accumulatePlayTick();
+          this._lastPlayTickMs = 0;
+          if (this.sleepTimerEndTrack) {
+            this.sleepTimerEndTrack = false;
+            this.softPause();
+            return;
+          }
+          if (this.onTrackEnd) this.onTrackEnd();
+        });
+        deck.addEventListener('play', () => {
+          if (!isCurrentDeck()) return;
+          this.isPlaying = true;
+          this.applyActiveFX();
+          if (this.onPlayStateChange) this.onPlayStateChange(true);
+          if (typeof updateOUMusicRPC === 'function') {
+            updateOUMusicRPC({
+              paused: false,
+              currentTime: deck.currentTime,
+              duration: deck.duration || 0
+            });
+          }
+        });
+        deck.addEventListener('pause', () => {
+          if (!isCurrentDeck() || this._isSwitchingTrack) return;
+          this._accumulatePlayTick();
+          this._lastPlayTickMs = 0;
+          this.isPlaying = false;
+          if (this.onPlayStateChange) this.onPlayStateChange(false);
+          if (typeof updateOUMusicRPC === 'function') {
+            updateOUMusicRPC({
+              paused: true,
+              currentTime: deck.currentTime,
+              duration: deck.duration || 0
+            });
+          }
+        });
+        deck.addEventListener('seeked', () => {
+          if (!isCurrentDeck()) return;
+          this._lastPlayTickMs = (!deck.paused && !deck.ended) ? Date.now() : 0;
+          if (typeof updateOUMusicRPC === 'function') {
+            updateOUMusicRPC({
+              currentTime: deck.currentTime,
+              duration: deck.duration || 0
+            });
+          }
+        });
       });
     }
 
-    prepareTrackSwitch(track, autoPlay = true) {
+    _clearDeck(idx) {
+      if (this._deckFadeTimers[idx]) {
+        clearTimeout(this._deckFadeTimers[idx]);
+        this._deckFadeTimers[idx] = null;
+      }
+      this._deckSessionTags[idx]++;
+      const d = this.audioDecks[idx];
+      if (d) {
+        try {
+          d.pause();
+          d.removeAttribute('src');
+          d.load();
+        } catch (e) {}
+      }
+      if (this.deckGains && this.deckGains[idx] && this.audioCtx) {
+        try {
+          const t = this.audioCtx.currentTime;
+          this.deckGains[idx].gain.cancelScheduledValues(t);
+          this.deckGains[idx].gain.setValueAtTime(idx === this.activeDeckIdx ? 1.0 : 0.0, t);
+        } catch (e) {}
+      }
+    }
+
+    prepareTrackSwitch(track, autoPlay = true, useCrossfade = false) {
       this._isSwitchingTrack = true;
+      this._crossfadeAutoTriggered = false;
       this.currentTrack = track;
-      this.isUsingStudioInstrumental = false;
-      this.vocalRemoverActive = false;
       this._preloadedForCurrent = false;
 
-      // Immediately silence and stop previous audio to eliminate audio overlap
-      if (this.audioElement) {
+      const fadeSec = useCrossfade ? this.getCrossfadeSeconds() : 0;
+      const outIdx = this.activeDeckIdx;
+      const outDeck = this.audioDecks[outIdx];
+
+      if (fadeSec > 0 && autoPlay && outDeck && !outDeck.paused && outDeck.src && this.audioCtx && this.deckGains[outIdx]) {
+        // True Dual-Deck Crossfade: keep outgoing deck playing and ramp it smoothly to 0 over fadeSec
+        const inIdx = 1 - outIdx;
+        this.activeDeckIdx = inIdx;
+        this.audioElement = this.audioDecks[inIdx];
+        this._clearDeck(inIdx);
+
+        if (this._deckFadeTimers[outIdx]) {
+          clearTimeout(this._deckFadeTimers[outIdx]);
+          this._deckFadeTimers[outIdx] = null;
+        }
+        const fadeTag = ++this._deckSessionTags[outIdx];
         try {
-          this.audioElement.pause();
-          this.audioElement.removeAttribute('src');
-          this.audioElement.load();
+          const t = this.audioCtx.currentTime;
+          const outGain = this.deckGains[outIdx].gain;
+          outGain.cancelScheduledValues(t);
+          outGain.setValueAtTime(Math.max(0.001, outGain.value), t);
+          outGain.linearRampToValueAtTime(0.0001, t + fadeSec);
         } catch (e) {}
+
+        this._deckFadeTimers[outIdx] = setTimeout(() => {
+          if (this._deckSessionTags[outIdx] !== fadeTag) return;
+          this._deckFadeTimers[outIdx] = null;
+          try {
+            outDeck.pause();
+            outDeck.removeAttribute('src');
+            outDeck.load();
+            if (this.deckGains[outIdx] && this.audioCtx) {
+              this.deckGains[outIdx].gain.setValueAtTime(0.0, this.audioCtx.currentTime);
+            }
+          } catch (e) {}
+        }, Math.round(fadeSec * 1000) + 120);
+
+        this._pendingFadeInSec = fadeSec;
+      } else {
+        // Instant cut: stop all decks immediately
+        this._pendingFadeInSec = 0;
+        this._clearDeck(0);
+        this._clearDeck(1);
       }
 
       this.isPlaying = autoPlay;
@@ -1090,19 +1176,21 @@
       this._isSwitchingTrack = false;
       this.ensureContext();
       this.currentTrack = track;
-      this.isUsingStudioInstrumental = false;
-      this.vocalRemoverActive = false;
       this._preloadedForCurrent = false;
+      this._crossfadeAutoTriggered = false;
+      this._lastPlayTickMs = 0;
 
-      // Smooth micro-fadeout of existing track to prevent audio pops
-      if (this.isPlaying && this.softGainNode && this.audioCtx) {
-        try {
-          const ctx = this.audioCtx;
-          this.softGainNode.gain.cancelScheduledValues(ctx.currentTime);
-          this.softGainNode.gain.setValueAtTime(this.softGainNode.gain.value, ctx.currentTime);
-          this.softGainNode.gain.linearRampToValueAtTime(0.01, ctx.currentTime + 0.04);
-        } catch (e) {}
+      const idx = this.activeDeckIdx;
+      const deck = this.audioDecks[idx];
+      this.audioElement = deck;
+      if (this._deckFadeTimers[idx]) {
+        clearTimeout(this._deckFadeTimers[idx]);
+        this._deckFadeTimers[idx] = null;
       }
+      this._deckSessionTags[idx]++;
+
+      const fadeInSec = this._pendingFadeInSec || 0;
+      this._pendingFadeInSec = 0;
 
       let src = '';
       if (typeof audioSource === 'string') {
@@ -1111,18 +1199,27 @@
         src = URL.createObjectURL(audioSource);
       }
 
-      this.audioElement.preload = 'auto';
-      this.audioElement.src = src;
-      this.audioElement.load();
-      this.syncInstrumentalFilterBypass();
+      deck.preload = 'auto';
+      deck.src = src;
+      deck.load();
       this.applyActiveFX();
 
+      if (this.deckGains[idx] && this.audioCtx) {
+        const t = this.audioCtx.currentTime;
+        this.deckGains[idx].gain.cancelScheduledValues(t);
+        if (fadeInSec > 0 && autoPlay) {
+          this.deckGains[idx].gain.setValueAtTime(0.0001, t);
+        } else {
+          this.deckGains[idx].gain.setValueAtTime(1.0, t);
+        }
+      }
+
       if (autoPlay) {
-        await this.softPlay();
+        await this.softPlay(fadeInSec);
       }
     }
 
-    async softPlay() {
+    async softPlay(fadeInSec = 0) {
       if (!this.audioElement.src) {
         if (typeof window.startOrResumeWave === 'function') {
           window.startOrResumeWave();
@@ -1139,23 +1236,41 @@
         updateMediaSessionPlaybackState(true);
       }
       try {
+        const idx = this.activeDeckIdx;
         if (this.softGainNode && this.audioCtx) {
           const ctx = this.audioCtx;
           this.softGainNode.gain.cancelScheduledValues(ctx.currentTime);
           this.softGainNode.gain.setValueAtTime(1.0, ctx.currentTime);
         }
         await this.audioElement.play();
+        this._lastPlayTickMs = Date.now();
+        if (this.deckGains && this.deckGains[idx] && this.audioCtx) {
+          const t = this.audioCtx.currentTime;
+          const dg = this.deckGains[idx].gain;
+          dg.cancelScheduledValues(t);
+          if (fadeInSec > 0) {
+            dg.setValueAtTime(Math.max(0.0001, dg.value), t);
+            dg.linearRampToValueAtTime(1.0, t + fadeInSec);
+          } else {
+            dg.setValueAtTime(1.0, t);
+          }
+        }
       } catch (e) {
         console.warn('[Engine] Play failed or needs gesture:', e);
       }
     }
 
     resume() {
-      return this.softPlay();
+      return this.softPlay(0);
     }
 
     softPause() {
+      this._accumulatePlayTick();
+      this._lastPlayTickMs = 0;
       this.isPlaying = false;
+      if (typeof window.flushActiveListenTime === 'function') {
+        window.flushActiveListenTime();
+      }
       if (this.onPlayStateChange) this.onPlayStateChange(false);
       if (typeof updateMediaSessionPlaybackState === 'function') {
         updateMediaSessionPlaybackState(false);
@@ -1165,7 +1280,15 @@
         this.softGainNode.gain.cancelScheduledValues(ctx.currentTime);
         this.softGainNode.gain.setValueAtTime(1.0, ctx.currentTime);
       }
-      this.audioElement.pause();
+      // Pause both decks so no crossfading deck lingers on pause
+      this.audioDecks.forEach((d, i) => {
+        if (this._deckFadeTimers[i]) {
+          clearTimeout(this._deckFadeTimers[i]);
+          this._deckFadeTimers[i] = null;
+        }
+        this._deckSessionTags[i]++;
+        try { d.pause(); } catch (e) {}
+      });
     }
 
     togglePlay() {
@@ -1178,7 +1301,7 @@
         return;
       }
       if (this.audioElement.paused) {
-        this.softPlay();
+        this.softPlay(0);
       } else {
         this.softPause();
       }
@@ -1187,6 +1310,7 @@
     seek(sec) {
       if (this.audioElement && this.audioElement.duration) {
         this.audioElement.currentTime = Math.max(0, Math.min(sec, this.audioElement.duration));
+        this._crossfadeAutoTriggered = false;
         if (typeof syncMediaSessionPosition === 'function') {
           syncMediaSessionPosition(true);
         }
@@ -1209,17 +1333,14 @@
 
     setPlaybackRate(val) {
       this.activePlaybackRate = Math.max(0.7, Math.min(val, 1.35));
-      if (this.audioElement) {
-        this.audioElement.playbackRate = this.activePlaybackRate;
-        this.audioElement.defaultPlaybackRate = this.activePlaybackRate;
-        this.audioElement.preservesPitch = false;
-        this.audioElement.mozPreservesPitch = false;
-        this.audioElement.webkitPreservesPitch = false;
-      }
-    }
-
-    isInstrumentalFilterBypassed() {
-      return !!(this.vocalRemoverActive || this.isUsingStudioInstrumental);
+      this.audioDecks.forEach((d) => {
+        if (!d) return;
+        d.playbackRate = this.activePlaybackRate;
+        d.defaultPlaybackRate = this.activePlaybackRate;
+        d.preservesPitch = false;
+        d.mozPreservesPitch = false;
+        d.webkitPreservesPitch = false;
+      });
     }
 
     applyHardwareReverb(percent) {
@@ -1267,19 +1388,15 @@
       }
       let angle = 0;
       const amt = Math.min(1.0, Math.max(0.1, clamped / 100));
-      // True 360-degree binaural spatial orbit: Left/Right panning + Pinna Head-shadow modulation
       this.pannerLFOId = setInterval(() => {
-        if (!this.isPlaying || !this.audioCtx || this.isInstrumentalFilterBypassed()) return;
-        angle += 0.07; // Circular rotation speed
-        const panX = Math.sin(angle) * amt; // -1 to +1
-        const depthY = Math.cos(angle);     // +1 front, -1 back
-
+        if (!this.isPlaying || !this.audioCtx) return;
+        angle += 0.07;
+        const panX = Math.sin(angle) * amt;
+        const depthY = Math.cos(angle);
         const t = this.audioCtx.currentTime;
         if (this.pannerNode && this.pannerNode.pan) {
           this.pannerNode.pan.setTargetAtTime(panX, t, 0.04);
         }
-
-        // When sound orbits behind listener (depthY < 0), sweep lowpass filter down towards 3500Hz
         if (this.spatialFilter) {
           const targetFreq = depthY >= 0 ? 20000 : 20000 - (Math.abs(depthY) * 16500 * amt);
           this.spatialFilter.frequency.setTargetAtTime(targetFreq, t, 0.06);
@@ -1315,88 +1432,63 @@
         this.normalizerGainNode.gain.setValueAtTime(1.0, t);
       } else {
         const pct = Math.max(30, Math.min(100, Number(levelPercent) || 85));
-        const targetThreshold = -36 + (pct - 30) * (24 / 70);
-        const targetGain = 0.35 + (pct - 30) * (0.7 / 70);
+        const targetThreshold = -12 - (pct - 30) * (10 / 70);
+        const targetGain = 0.72 + (pct - 30) * (0.28 / 70);
         this.compressorNode.threshold.setValueAtTime(targetThreshold, t);
-        this.compressorNode.knee.setValueAtTime(30, t);
-        this.compressorNode.ratio.setValueAtTime(12, t);
-        this.compressorNode.attack.setValueAtTime(0.003, t);
+        this.compressorNode.knee.setValueAtTime(24, t);
+        this.compressorNode.ratio.setValueAtTime(2.0, t);
+        this.compressorNode.attack.setValueAtTime(0.012, t);
         this.compressorNode.release.setValueAtTime(0.25, t);
         this.normalizerGainNode.gain.setValueAtTime(targetGain, t);
       }
     }
 
-    syncInstrumentalFilterBypass() {
+    syncAllFXNodes() {
       if (!this.audioCtx) return;
-      if (this.isInstrumentalFilterBypassed()) {
-        // Bypass all filters (EQ, bass boost, surround/8D, reverb, compressor/normalizer) so vocals never bleed back;
-        // Speed/pitch (playbackRate + preservesPitch) remain untouched.
-        for (let i = 0; i < (this.eqFilters?.length || 0); i++) {
-          this.applyHardwareEQBand(i, 0);
-        }
-        this.applyHardwareBassBoost(false);
-        this.applyHardwareReverb(0);
-        this.applyHardware8DAudio(0);
-        if (this.compressorNode && this.normalizerGainNode) {
+      if (this.isLosslessMode) {
+        const losslessGains = [3.8, -1.2, 1.2, 2.6, 4.5];
+        losslessGains.forEach((g, i) => this.applyHardwareEQBand(i, g));
+        if (this.compressorNode) {
           const t = this.audioCtx.currentTime;
-          this.compressorNode.threshold.setValueAtTime(0, t);
-          this.compressorNode.knee.setValueAtTime(0, t);
-          this.compressorNode.ratio.setValueAtTime(1, t);
-          this.normalizerGainNode.gain.setValueAtTime(1.0, t);
+          this.compressorNode.threshold.setValueAtTime(-6, t);
+          this.compressorNode.knee.setValueAtTime(18, t);
+          this.compressorNode.ratio.setValueAtTime(1.4, t);
+          this.compressorNode.attack.setValueAtTime(0.004, t);
+          this.compressorNode.release.setValueAtTime(0.20, t);
+        }
+        if (this.normalizerGainNode) {
+          this.normalizerGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
         }
       } else {
-        if (this.isLosslessMode) {
-          const losslessGains = [3.8, -1.2, 1.2, 2.6, 4.5];
-          losslessGains.forEach((g, i) => this.applyHardwareEQBand(i, g));
-          if (this.compressorNode) {
-            const t = this.audioCtx.currentTime;
-            this.compressorNode.threshold.setValueAtTime(-6, t);
-            this.compressorNode.knee.setValueAtTime(18, t);
-            this.compressorNode.ratio.setValueAtTime(1.4, t);
-            this.compressorNode.attack.setValueAtTime(0.002, t);
-            this.compressorNode.release.setValueAtTime(0.20, t);
-          }
-          if (this.normalizerGainNode) {
-            this.normalizerGainNode.gain.setValueAtTime(1.05, this.audioCtx.currentTime);
-          }
-        } else {
-          this.eqGains.forEach((g, i) => this.applyHardwareEQBand(i, g));
-          this.applyHardwareNormalizer(this.normalizerActive, this.normalizerLevel);
-        }
-        this.applyHardwareBassBoost(this.bassBoostActive);
-        this.applyHardwareReverb(this.activeReverbPercent);
-        const spatialPct = this.surround3DActive ? Math.max(this.active8DPercent, 25) : this.active8DPercent;
-        this.applyHardware8DAudio(spatialPct);
+        this.eqGains.forEach((g, i) => this.applyHardwareEQBand(i, g));
+        this.applyHardwareNormalizer(this.normalizerActive, this.normalizerLevel);
       }
+      this.applyHardwareBassBoost(this.bassBoostActive);
+      this.applyHardwareReverb(this.activeReverbPercent);
+      const spatialPct = this.surround3DActive ? Math.max(this.active8DPercent, 25) : this.active8DPercent;
+      this.applyHardware8DAudio(spatialPct);
     }
 
     setReverb(percent) {
       this.activeReverbPercent = Math.max(0, Math.min(100, percent));
-      if (this.isInstrumentalFilterBypassed()) {
-        this.applyHardwareReverb(0);
-        return;
-      }
       this.applyHardwareReverb(this.activeReverbPercent);
     }
 
     set8DAudio(percent) {
       this.active8DPercent = Math.max(0, Math.min(100, percent));
-      if (this.isInstrumentalFilterBypassed()) {
-        this.applyHardware8DAudio(0);
-        return;
-      }
       this.applyHardware8DAudio(this.active8DPercent);
     }
 
     applyActiveFX() {
-      if (this.audioElement) {
-        this.audioElement.playbackRate = this.activePlaybackRate;
-        this.audioElement.defaultPlaybackRate = this.activePlaybackRate;
-        this.audioElement.preservesPitch = false;
-        this.audioElement.mozPreservesPitch = false;
-        this.audioElement.webkitPreservesPitch = false;
-      }
-      this.syncInstrumentalFilterBypass();
+      this.audioDecks.forEach((d) => {
+        if (!d) return;
+        d.playbackRate = this.activePlaybackRate;
+        d.defaultPlaybackRate = this.activePlaybackRate;
+        d.preservesPitch = false;
+        d.mozPreservesPitch = false;
+        d.webkitPreservesPitch = false;
+      });
+      this.syncAllFXNodes();
     }
 
     setLosslessMode(active) {
@@ -1406,7 +1498,7 @@
         const savedPreset = (typeof localStorage !== 'undefined') ? (localStorage.getItem('oumusic_eq_preset') || 'flat') : 'flat';
         this.applyEQPreset(savedPreset);
       }
-      this.syncInstrumentalFilterBypass();
+      this.syncAllFXNodes();
     }
 
     resetFX() {
@@ -1418,135 +1510,11 @@
       this.set8DAudio(0);
     }
 
-    setVocalRemover(active, configOrMode) {
-      this.vocalRemoverActive = !!active;
-      if (!this.vocalDryGain || !this.vocalWetGain || !this.audioCtx) {
-        this.syncInstrumentalFilterBypass();
-        return;
-      }
-      const ctx = this.audioCtx;
-      const t = ctx.currentTime;
-      this.vocalDryGain.gain.cancelScheduledValues(t);
-      this.vocalWetGain.gain.cancelScheduledValues(t);
-
-      let cfg = {
-        bassFreq: 135,
-        bassGain: 0.95,
-        airFreq: 9000,
-        airGain: 0.30,
-        depth: 100,
-        notchFreq: 1500,
-        notchQ: 1.4,
-        makeupGain: 1.15
-      };
-
-      if (configOrMode && typeof configOrMode === 'object') {
-        if (configOrMode.bassFreq !== undefined) cfg.bassFreq = Number(configOrMode.bassFreq);
-        if (configOrMode.bassGain !== undefined) cfg.bassGain = Number(configOrMode.bassGain);
-        if (configOrMode.airFreq !== undefined) cfg.airFreq = Number(configOrMode.airFreq);
-        if (configOrMode.airGain !== undefined) cfg.airGain = Number(configOrMode.airGain);
-        if (configOrMode.depth !== undefined) cfg.depth = Number(configOrMode.depth);
-        if (configOrMode.notchFreq !== undefined) cfg.notchFreq = Number(configOrMode.notchFreq);
-        if (configOrMode.notchQ !== undefined) cfg.notchQ = Number(configOrMode.notchQ);
-        if (configOrMode.makeupGain !== undefined) cfg.makeupGain = Number(configOrMode.makeupGain);
-      } else if (typeof configOrMode === 'string') {
-        if (configOrMode === 'aggressive' || configOrMode === 'maximum') {
-          cfg = { bassFreq: 110, bassGain: 0.90, airFreq: 11000, airGain: 0.20, depth: 100, notchFreq: 1650, notchQ: 2.0, makeupGain: 1.30 };
-        } else if (configOrMode === 'soft') {
-          cfg = { bassFreq: 160, bassGain: 1.0, airFreq: 8000, airGain: 0.40, depth: 75, notchFreq: 1400, notchQ: 1.0, makeupGain: 1.10 };
-        } else if (configOrMode === 'trap' || configOrMode === 'hiphop') {
-          cfg = { bassFreq: 145, bassGain: 1.10, airFreq: 9500, airGain: 0.35, depth: 100, notchFreq: 1750, notchQ: 1.6, makeupGain: 1.20 };
-        }
-      }
-
-      if (this.vocalBassFilter1) this.vocalBassFilter1.frequency.setValueAtTime(cfg.bassFreq, t);
-      if (this.vocalBassFilter2) this.vocalBassFilter2.frequency.setValueAtTime(cfg.bassFreq, t);
-      if (this.vocalBassGain) this.vocalBassGain.gain.setValueAtTime(cfg.bassGain !== undefined ? cfg.bassGain : 0.95, t);
-      if (this.vocalAirFilter) this.vocalAirFilter.frequency.setValueAtTime(cfg.airFreq, t);
-      if (this.vocalAirGain) this.vocalAirGain.gain.setValueAtTime(cfg.airGain !== undefined ? cfg.airGain : 0.30, t);
-      if (this.vocalMakeupGain) this.vocalMakeupGain.gain.setValueAtTime(cfg.makeupGain, t);
-      if (this.vocalNotchFilter1) {
-        this.vocalNotchFilter1.frequency.setValueAtTime(cfg.notchFreq, t);
-        this.vocalNotchFilter1.Q.setValueAtTime(cfg.notchQ, t);
-      }
-      if (this.vocalNotchFilter2) {
-        this.vocalNotchFilter2.frequency.setValueAtTime(Math.min(4200, cfg.notchFreq * 1.8), t);
-      }
-      if (this.vocalBandGain) {
-        const depthVal = Math.max(0, Math.min(100, cfg.depth));
-        const vocalPassGain = Math.max(0, 1 - (depthVal / 100));
-        this.vocalBandGain.gain.setValueAtTime(vocalPassGain, t);
-      }
-
-      if (active) {
-        this.vocalDryGain.gain.setTargetAtTime(0.0, t, 0.04);
-        this.vocalWetGain.gain.setTargetAtTime(1.0, t, 0.04);
-      } else {
-        this.vocalDryGain.gain.setTargetAtTime(1.0, t, 0.04);
-        this.vocalWetGain.gain.setTargetAtTime(0.0, t, 0.04);
-      }
-      this.syncInstrumentalFilterBypass();
-    }
-
-    async switchToInstrumental(instrumentalBlob) {
-      if (!this.audioElement || !instrumentalBlob) return;
-      const curTime = this.audioElement.currentTime;
-      const wasPlaying = !this.audioElement.paused;
-
-      // Ensure DSP filter remains dry for pre-rendered instrumental
-      if (this.vocalDryGain && this.vocalWetGain && this.audioCtx) {
-        const t = this.audioCtx.currentTime;
-        this.vocalDryGain.gain.cancelScheduledValues(t);
-        this.vocalWetGain.gain.cancelScheduledValues(t);
-        this.vocalDryGain.gain.setValueAtTime(1.0, t);
-        this.vocalWetGain.gain.setValueAtTime(0.0, t);
-      }
-
-      this.isUsingStudioInstrumental = true;
-      this.vocalRemoverActive = true;
-
-      const instUrl = URL.createObjectURL(instrumentalBlob);
-      this.audioElement.src = instUrl;
-      this.audioElement.currentTime = curTime;
-      this.applyActiveFX();
-
-      if (wasPlaying) {
-        await this.softPlay();
-      }
-    }
-
-    async switchToOriginal(originalBlob) {
-      if (!this.audioElement) return;
-      const curTime = this.audioElement.currentTime;
-      const wasPlaying = !this.audioElement.paused;
-
-      this.isUsingStudioInstrumental = false;
-      this.vocalRemoverActive = false;
-
-      let src = '';
-      if (typeof originalBlob === 'string') {
-        src = originalBlob;
-      } else if (originalBlob instanceof Blob) {
-        src = URL.createObjectURL(originalBlob);
-      }
-
-      if (src) {
-        this.audioElement.src = src;
-        this.audioElement.currentTime = curTime;
-      }
-      this.applyActiveFX();
-
-      if (wasPlaying) {
-        await this.softPlay();
-      }
-    }
-
     setNormalizer(active, levelPercent = 85) {
       this.normalizerActive = !!active;
       const pct = Math.max(30, Math.min(100, Number(levelPercent) || 85));
       this.normalizerLevel = pct;
       if (!this.compressorNode || !this.normalizerGainNode || !this.audioCtx) return;
-      if (this.isInstrumentalFilterBypassed()) return;
       this.applyHardwareNormalizer(this.normalizerActive, this.normalizerLevel);
     }
 
@@ -1554,26 +1522,17 @@
       if (bandIdx >= 0 && bandIdx < this.eqGains.length) {
         this.eqGains[bandIdx] = gain;
       }
-      if (this.isInstrumentalFilterBypassed()) return;
       this.applyHardwareEQBand(bandIdx, gain);
     }
 
     setBassBoost(enabled) {
       this.bassBoostActive = !!enabled;
-      if (this.isInstrumentalFilterBypassed()) {
-        this.applyHardwareBassBoost(false);
-        return;
-      }
       this.applyHardwareBassBoost(this.bassBoostActive);
     }
 
     set3DSurround(enabled) {
       this.surround3DActive = !!enabled;
       const targetPct = this.surround3DActive ? Math.max(this.active8DPercent, 25) : 0;
-      if (this.isInstrumentalFilterBypassed()) {
-        this.applyHardware8DAudio(0);
-        return;
-      }
       this.applyHardware8DAudio(targetPct);
     }
 
@@ -1732,6 +1691,7 @@
 
     return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   }
+  window.buildOump3Container = buildOump3Container;
 
   /* Universal App URL Resolver for GitHub Pages, Subfolders and file:// */
   function resolveAppUrl(relPath) {
@@ -2212,13 +2172,6 @@
 
   function registerAppServiceWorker() {
     if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
-      let swRefreshing = false;
-      const hadController = !!navigator.serviceWorker.controller;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController || swRefreshing) return;
-        swRefreshing = true;
-        window.location.reload();
-      });
       navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => {
         reg.update().catch(() => {});
         console.log('[ouMusic] Service Worker registered for offline playback');
@@ -3304,7 +3257,21 @@
           return null;
         }
 
-        // B. Fetch from fastest CDN mirror or persistent bounded stream cache
+        // B. Manual custom track synced via GitHub private storage
+        if (track.isLocal && track.syncPath && window.OUMusicCloudSync && typeof window.OUMusicCloudSync.downloadManualTrackBuffer === 'function') {
+          const cloudBuf = await window.OUMusicCloudSync.downloadManualTrackBuffer(track);
+          if (cloudBuf) {
+            const unpacked = await unpackOump3Full(cloudBuf);
+            if (unpacked && unpacked.audioBlob) {
+              const oump3Blob = new Blob([cloudBuf], { type: 'application/octet-stream' });
+              await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, null, oump3Blob);
+              trackMemoryCache.set(tid, unpacked);
+              return unpacked;
+            }
+          }
+        }
+
+        // C. Fetch from fastest CDN mirror or persistent bounded stream cache
         const fetchResult = await fetchTrackFastest(track);
         if (fetchResult && fetchResult.buffer) {
           const unpacked = await unpackOump3Full(fetchResult.buffer);
@@ -3354,16 +3321,66 @@
 
   let currentPlaybackSessionId = 0;
 
-  async function playTrack(track, autoPlay = true) {
+  async function flushActiveListenTime(targetTrack = currentTrack) {
+    if (!targetTrack || !targetTrack.id) return;
+    const secs = engine.consumePlayedSeconds();
+    if (secs > 0) {
+      await addPlayedSecondsToHistory(targetTrack.id, secs);
+      if (typeof updateProfileStats === 'function') {
+        updateProfileStats().catch(() => {});
+      }
+    }
+  }
+  window.flushActiveListenTime = flushActiveListenTime;
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', () => {
+      if (currentTrack && currentTrack.id) {
+        const secs = engine.consumePlayedSeconds();
+        if (secs > 0) addPlayedSecondsToHistory(currentTrack.id, secs);
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && currentTrack && currentTrack.id) {
+        flushActiveListenTime(currentTrack);
+      }
+    });
+  }
+
+  async function playTrack(track, autoPlay = true, options = {}) {
     if (!track) return;
+
+    // Ignore repeated click on the currently playing track (do not restart from 00:00)
+    if (!options.forceRestart && currentTrack && currentTrack.id === track.id && (engine.isPlaying || engine._isSwitchingTrack)) {
+      return;
+    }
 
     const thisSessionId = ++currentPlaybackSessionId;
     const previousTrack = currentTrack;
     const previousQueueIndex = queueIndex;
 
-    // 1. Instant Track Switch: Stop previous audio immediately, zero progress bars, update UI
+    // Flush exact actually-played seconds of the outgoing track before switching
+    if (previousTrack && previousTrack.id) {
+      await flushActiveListenTime(previousTrack);
+    } else {
+      engine.consumePlayedSeconds();
+    }
+
+    const crossfadeSec = engine.getCrossfadeSeconds();
+    const shouldCrossfade = (
+      crossfadeSec > 0 &&
+      autoPlay &&
+      !!previousTrack &&
+      previousTrack.id !== track.id &&
+      engine.isPlaying &&
+      engine.audioElement &&
+      !engine.audioElement.paused &&
+      (engine.audioElement.currentTime || 0) > 0.2
+    );
+
+    // 1. Instant Track Switch or Smooth Dual-Deck Crossfade
     currentTrack = track;
-    engine.prepareTrackSwitch(track, autoPlay);
+    engine.prepareTrackSwitch(track, autoPlay, shouldCrossfade);
 
     updatePlayerMeta(track);
     updateMediaSession(track);
@@ -3467,7 +3484,7 @@
     // Final check before logging history
     if (thisSessionId !== currentPlaybackSessionId) return;
 
-    await addHistory(track.id, track.duration || 180);
+    await addHistory(track.id, 0);
     await updateProfileStats();
 
     // 4. Background intelligent preloader: prefetch next track in queue!
@@ -3766,10 +3783,13 @@
     });
 
     // Next track with repeat and shuffle support
-    const nextHandler = () => {
+    const nextHandler = (opts = {}) => {
       if (playbackQueue.length === 0) return;
 
+      const isCrossfadeTrig = !!(opts && opts.isCrossfade);
       if (repeatMode === 'one') {
+        if (isCrossfadeTrig) return; // Let track play until true 'ended' before repeating
+        flushActiveListenTime(currentTrack);
         engine.seek(0);
         engine.softPlay();
         return;
@@ -3783,19 +3803,20 @@
         queueIndex = rand;
       } else {
         if (repeatMode === 'none' && queueIndex >= playbackQueue.length - 1) {
-          engine.softPause();
+          if (!isCrossfadeTrig) engine.softPause();
           return;
         }
         queueIndex = (queueIndex + 1) % playbackQueue.length;
       }
 
-      playTrack(playbackQueue[queueIndex]);
+      playTrack(playbackQueue[queueIndex], true, { forceRestart: true });
     };
 
     window.playNextTrack = nextHandler;
-    document.getElementById('mini-next-btn')?.addEventListener('click', nextHandler);
-    document.getElementById('fs-next-btn')?.addEventListener('click', nextHandler);
-    engine.onTrackEnd = nextHandler;
+    document.getElementById('mini-next-btn')?.addEventListener('click', () => nextHandler());
+    document.getElementById('fs-next-btn')?.addEventListener('click', () => nextHandler());
+    engine.onTrackEnd = () => nextHandler({ isCrossfade: false });
+    engine.onCrossfadeTrigger = () => nextHandler({ isCrossfade: true });
 
     // Prev track (10 sec logic)
     const prevHandler = () => {
@@ -4192,20 +4213,6 @@
         updateSheetDownloadChip(t);
       } else {
         await downloadTrackToOffline(t);
-      }
-    });
-
-    document.getElementById('sheet-chip-vocal')?.addEventListener('click', () => {
-      const vocalToggle = document.getElementById('lyrics-vocal-remover-toggle');
-      if (vocalToggle) {
-        vocalToggle.click();
-      } else {
-        const next = !engine.vocalRemoverActive;
-        engine.setVocalRemover(next);
-      }
-      const vocalChip = document.getElementById('sheet-chip-vocal');
-      if (vocalChip) {
-        vocalChip.classList.toggle('active', engine.vocalRemoverActive);
       }
     });
 
@@ -4692,14 +4699,9 @@
     if (artistNameEl) artistNameEl.textContent = track.artist || 'Исполнитель';
     if (ageBadge) ageBadge.style.display = (track.isExplicit || track.explicit) ? 'block' : 'none';
 
-    // Update 3 Circular Chips
+    // Update Action Chips
     updateSheetLikeChip(track);
     updateSheetDownloadChip(track);
-    const vocalChip = document.getElementById('sheet-chip-vocal');
-    if (vocalChip) {
-      if (engine.vocalRemoverActive) vocalChip.classList.add('active');
-      else vocalChip.classList.remove('active');
-    }
 
     // Hide share button for local tracks
     const shareBtn = document.getElementById('sheet-act-share');
@@ -5014,7 +5016,7 @@
         angle += 0.016 + smoothBass * 0.032;
         const idlePulse = Math.sin(angle * 1.8) * 3.5;
         const isDesktop = window.innerWidth >= 860;
-        const baseRadius = (isDesktop ? 148 : 122) + idlePulse + smoothBass * 44;
+        const baseRadius = (isDesktop ? 156 : 142) + idlePulse + smoothBass * 40;
 
         ctx.save();
 
@@ -5419,27 +5421,21 @@
     const studioAudio = new Audio(); // HTMLAudioElement for step 3 text playback
 
     // ----------------------------------------------------
-    // WIZARD STEP NAVIGATION (4 STEPS)
+    // WIZARD STEP NAVIGATION (3 STEPS)
     // ----------------------------------------------------
     function goToStudioStep(step) {
-      currentStudioStep = step;
-      for (let i = 1; i <= 4; i++) {
+      currentStudioStep = Math.max(1, Math.min(3, step));
+      for (let i = 1; i <= 3; i++) {
         const tab = document.getElementById(`studio-tab-${i}`);
         const container = document.getElementById(`studio-step-${i}-container`);
         if (tab) {
-          tab.classList.toggle('active', i === step);
-          if (i < step) tab.classList.add('completed');
-          else if (i > step) tab.classList.remove('completed');
+          tab.classList.toggle('active', i === currentStudioStep);
+          if (i < currentStudioStep) tab.classList.add('completed');
+          else if (i > currentStudioStep) tab.classList.remove('completed');
         }
         if (container) {
-          container.style.display = i === step ? 'block' : 'none';
+          container.style.display = i === currentStudioStep ? 'block' : 'none';
         }
-      }
-
-      if (step === 4) {
-        updateStep4AudioStatus();
-      } else if (isTesting) {
-        stopStudioPreview();
       }
 
       const mainView = document.querySelector('.main-view');
@@ -5456,10 +5452,9 @@
       originalBlob = blob || new Blob(['audio'], { type: 'audio/wav' });
       trimmedBlob = originalBlob;
       isFragmentConfirmed = true;
-      updateStep4AudioStatus();
     };
 
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 3; i++) {
       document.getElementById(`studio-tab-${i}`)?.addEventListener('click', () => goToStudioStep(i));
     }
 
@@ -5486,10 +5481,6 @@
 
     // Step 3 Navigation
     document.getElementById('studio-back-to-step-2-btn')?.addEventListener('click', () => goToStudioStep(2));
-    document.getElementById('studio-to-step-4-btn')?.addEventListener('click', () => goToStudioStep(4));
-
-    // Step 4 Navigation
-    document.getElementById('studio-back-to-step-3-btn')?.addEventListener('click', () => goToStudioStep(3));
 
     // ----------------------------------------------------
     // STEP 1: METADATA & GENRES & COVER
@@ -5841,7 +5832,6 @@
       }
       studioAudio.src = URL.createObjectURL(trimmedBlob);
       studioAudio.load();
-      updateStep4AudioStatus();
       goToStudioStep(3);
     });
 
@@ -5853,7 +5843,6 @@
       trimmedBlob = originalBlob;
       studioAudio.src = URL.createObjectURL(trimmedBlob);
       studioAudio.load();
-      updateStep4AudioStatus();
       showToast('Выбран весь трек целиком');
       goToStudioStep(3);
     });
@@ -5967,368 +5956,6 @@
     });
 
     // ----------------------------------------------------
-    // STEP 4: M-CORE DSP EQUALIZER & 100% RELIABLE PREVIEW
-    // ----------------------------------------------------
-    const instToggle = document.getElementById('studio-instrumental-toggle');
-    const instControls = document.getElementById('studio-instrumental-controls');
-    const instTestBtn = document.getElementById('studio-test-instrumental-btn');
-    const instTestLabel = document.getElementById('studio-test-instrumental-label');
-    const instTestIcon = document.getElementById('studio-test-inst-icon');
-    const instToggleModeBtn = document.getElementById('studio-test-toggle-mode-btn');
-    const instModeLabel = document.getElementById('studio-test-mode-label');
-    const instResetBtn = document.getElementById('studio-reset-dsp-btn');
-    const previewProgressBox = document.getElementById('studio-preview-progress-box');
-    const previewScrubber = document.getElementById('studio-preview-scrubber');
-    const previewTimeEl = document.getElementById('studio-test-time');
-    const audioIndicator = document.getElementById('studio-audio-indicator');
-
-    // DSP Sliders
-    const sBass = document.getElementById('slider-inst-bass-freq');
-    const sAir = document.getElementById('slider-inst-air-freq');
-    const sDepth = document.getElementById('slider-inst-depth');
-    const sNotchFreq = document.getElementById('slider-inst-notch-freq');
-    const sNotchQ = document.getElementById('slider-inst-notch-q');
-    const sMakeup = document.getElementById('slider-inst-makeup');
-
-    // Value Labels
-    const vBass = document.getElementById('val-inst-bass-freq');
-    const vAir = document.getElementById('val-inst-air-freq');
-    const vDepth = document.getElementById('val-inst-depth');
-    const vNotchFreq = document.getElementById('val-inst-notch-freq');
-    const vNotchQ = document.getElementById('val-inst-notch-q');
-    const vMakeup = document.getElementById('val-inst-makeup');
-
-    function getStudioDSPConfig() {
-      return {
-        bassFreq: sBass ? Number(sBass.value) : 135,
-        bassGain: 0.95,
-        airFreq: sAir ? Number(sAir.value) : 9000,
-        airGain: 0.30,
-        depth: sDepth ? Number(sDepth.value) : 100,
-        notchFreq: sNotchFreq ? Number(sNotchFreq.value) : 1500,
-        notchQ: sNotchQ ? Number(sNotchQ.value) : 1.4,
-        makeupGain: sMakeup ? Number(sMakeup.value) : 1.15
-      };
-    }
-    window.getStudioDSPConfig = getStudioDSPConfig;
-
-    function updateDSPUI() {
-      if (vBass && sBass) vBass.textContent = `${sBass.value} Гц`;
-      if (vAir && sAir) vAir.textContent = `${sAir.value} Гц`;
-      if (vDepth && sDepth) vDepth.textContent = `${sDepth.value}%`;
-      if (vNotchFreq && sNotchFreq) vNotchFreq.textContent = `${sNotchFreq.value} Гц`;
-      if (vNotchQ && sNotchQ) vNotchQ.textContent = Number(sNotchQ.value).toFixed(1);
-      if (vMakeup && sMakeup) vMakeup.textContent = `${Number(sMakeup.value).toFixed(2)}x`;
-      applyLiveDSPNodes();
-    }
-    [sBass, sAir, sDepth, sNotchFreq, sNotchQ, sMakeup].forEach(s => s?.addEventListener('input', updateDSPUI));
-
-    const STUDIO_DSP_PRESETS = {
-      balanced: { bass: 135, air: 9000, depth: 100, notch: 1500, q: 1.4, makeup: 1.15, name: 'Студийный баланс' },
-      aggressive: { bass: 110, air: 11000, depth: 100, notch: 1650, q: 2.0, makeup: 1.30, name: 'Максимум' },
-      soft: { bass: 160, air: 8000, depth: 75, notch: 1400, q: 1.0, makeup: 1.10, name: 'Мягкое' },
-      trap: { bass: 145, air: 9500, depth: 100, notch: 1750, q: 1.6, makeup: 1.20, name: 'Хип-хоп / Трэп' }
-    };
-
-    function applyStudioPreset(presetKey) {
-      const p = STUDIO_DSP_PRESETS[presetKey];
-      if (!p) return;
-      if (sBass) sBass.value = p.bass;
-      if (sAir) sAir.value = p.air;
-      if (sDepth) sDepth.value = p.depth;
-      if (sNotchFreq) sNotchFreq.value = p.notch;
-      if (sNotchQ) sNotchQ.value = p.q;
-      if (sMakeup) sMakeup.value = p.makeup;
-      updateDSPUI();
-      document.querySelectorAll('.studio-preset-btn').forEach(btn => {
-        const isThis = btn.getAttribute('data-preset') === presetKey;
-        btn.classList.toggle('active', isThis);
-        btn.style.borderColor = isThis ? 'rgba(139, 92, 246, 0.65)' : 'rgba(255, 255, 255, 0.15)';
-        btn.style.background = isThis ? 'rgba(139, 92, 246, 0.25)' : '';
-      });
-      showToast(`Применен пресет «${p.name}»`);
-    }
-
-    document.querySelectorAll('.studio-preset-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const pk = btn.getAttribute('data-preset');
-        applyStudioPreset(pk);
-      });
-    });
-
-    instResetBtn?.addEventListener('click', () => {
-      applyStudioPreset('balanced');
-    });
-
-    instToggle?.addEventListener('change', () => {
-      const active = instToggle.checked;
-      if (instControls) instControls.style.display = active ? 'block' : 'none';
-      if (!active && isTesting) stopStudioPreview();
-    });
-
-    function updateStep4AudioStatus() {
-      const readyMsg = document.getElementById('studio-audio-ready-msg');
-      const timeEl = document.getElementById('studio-test-time');
-      const buf = activeStudioBuffer || studioAudioBuf;
-      if (buf) {
-        if (readyMsg) readyMsg.textContent = `Аудио готово: ${formatTime(buf.duration)} • M-Core DSP готов к прослушиванию`;
-        if (timeEl && !isTesting) timeEl.textContent = `00:00 / ${formatTime(buf.duration)}`;
-      } else {
-        if (readyMsg) readyMsg.textContent = 'Аудиофайл еще не выбран на Шаге 2';
-        if (timeEl && !isTesting) timeEl.textContent = '00:00 / 00:00';
-      }
-    }
-
-    let isTesting = false;
-    let isMinusovActive = true;
-    let previewAudioCtx = null;
-    let previewSource = null;
-    let previewStartTime = 0;
-    let previewAnimId = null;
-
-    let dspBassFilter1 = null;
-    let dspBassFilter2 = null;
-    let dspBassGain = null;
-    let dspAirFilter = null;
-    let dspAirGain = null;
-    let dspNotchFilter1 = null;
-    let dspNotchFilter2 = null;
-    let dspVocalBandGain = null;
-    let dspMakeupGain = null;
-    let dspDryGain = null;
-    let dspWetGain = null;
-
-    function applyLiveDSPNodes() {
-      if (!previewAudioCtx || !dspBassFilter1) return;
-      const cfg = getStudioDSPConfig();
-      const t = previewAudioCtx.currentTime;
-      if (dspBassFilter1) dspBassFilter1.frequency.setValueAtTime(cfg.bassFreq, t);
-      if (dspBassFilter2) dspBassFilter2.frequency.setValueAtTime(cfg.bassFreq, t);
-      if (dspBassGain) dspBassGain.gain.setValueAtTime(cfg.bassGain || 0.95, t);
-      if (dspAirFilter) dspAirFilter.frequency.setValueAtTime(cfg.airFreq, t);
-      if (dspAirGain) dspAirGain.gain.setValueAtTime(cfg.airGain || 0.30, t);
-      if (dspNotchFilter1) {
-        dspNotchFilter1.frequency.setValueAtTime(cfg.notchFreq, t);
-        dspNotchFilter1.Q.setValueAtTime(cfg.notchQ, t);
-      }
-      if (dspNotchFilter2) {
-        dspNotchFilter2.frequency.setValueAtTime(Math.min(4200, cfg.notchFreq * 1.8), t);
-      }
-      if (dspMakeupGain) dspMakeupGain.gain.setValueAtTime(cfg.makeupGain, t);
-      if (dspVocalBandGain) {
-        const depthVal = Math.max(0, Math.min(100, cfg.depth));
-        const vocalPassGain = Math.max(0, 1 - (depthVal / 100));
-        dspVocalBandGain.gain.setValueAtTime(vocalPassGain, t);
-      }
-    }
-
-    function stopStudioPreview() {
-      if (previewSource) {
-        try {
-          previewSource.onended = null;
-          previewSource.stop();
-        } catch (e) {}
-        previewSource = null;
-      }
-      if (previewAnimId) {
-        cancelAnimationFrame(previewAnimId);
-        previewAnimId = null;
-      }
-      isTesting = false;
-      if (instTestLabel) instTestLabel.textContent = 'Прослушать минусовку';
-      if (instTestIcon) instTestIcon.innerHTML = '<use href="#icon-play"></use>';
-      if (audioIndicator) audioIndicator.style.opacity = '0.35';
-    }
-
-    async function startStudioPreview(offset = 0) {
-      const buffer = activeStudioBuffer || studioAudioBuf;
-      if (!buffer) {
-        showToast('Пожалуйста, сначала выберите аудиофайл на Шаге 2');
-        goToStudioStep(2);
-        return;
-      }
-
-      if (engine && engine.isPlaying) {
-        engine.softPause();
-      }
-      engine.ensureContext();
-      previewAudioCtx = engine.audioCtx;
-      const ctx = previewAudioCtx;
-      if (ctx.state === 'suspended') {
-        try { ctx.resume(); } catch (e) {}
-      }
-
-      if (previewSource) {
-        try {
-          previewSource.onended = null;
-          previewSource.stop();
-        } catch (e) {}
-        previewSource = null;
-      }
-
-      previewSource = ctx.createBufferSource();
-      previewSource.buffer = buffer;
-
-      // High-Fidelity Mid-Side Studio Preview Matrix (M-Core DSP v2)
-      const splitter = ctx.createChannelSplitter(2);
-      previewSource.connect(splitter);
-
-      // Mid Channel: M = 0.5 * L + 0.5 * R
-      const gainL_to_M = ctx.createGain(); gainL_to_M.gain.value = 0.5;
-      const gainR_to_M = ctx.createGain(); gainR_to_M.gain.value = 0.5;
-      const midNode = ctx.createGain();
-      splitter.connect(gainL_to_M, 0);
-      splitter.connect(gainR_to_M, 1);
-      gainL_to_M.connect(midNode);
-      gainR_to_M.connect(midNode);
-
-      // Side Channel: S = 0.5 * L - 0.5 * R (Vocals are 100% eliminated!)
-      const gainL_to_S = ctx.createGain(); gainL_to_S.gain.value = 0.5;
-      const gainR_to_S = ctx.createGain(); gainR_to_S.gain.value = -0.5;
-      const sideNode = ctx.createGain();
-      splitter.connect(gainL_to_S, 0);
-      splitter.connect(gainR_to_S, 1);
-      gainL_to_S.connect(sideNode);
-      gainR_to_S.connect(sideNode);
-
-      // Processed Mid Stream
-      const mProcessedNode = ctx.createGain();
-
-      // Bass 24 dB/octave lowpass (cascaded 4th order)
-      dspBassFilter1 = ctx.createBiquadFilter();
-      dspBassFilter1.type = 'lowpass';
-      dspBassFilter1.Q.value = 0.707;
-      dspBassFilter2 = ctx.createBiquadFilter();
-      dspBassFilter2.type = 'lowpass';
-      dspBassFilter2.Q.value = 0.707;
-      dspBassGain = ctx.createGain();
-      dspBassGain.gain.value = 0.95;
-
-      midNode.connect(dspBassFilter1);
-      dspBassFilter1.connect(dspBassFilter2);
-      dspBassFilter2.connect(dspBassGain);
-      dspBassGain.connect(mProcessedNode);
-
-      // Air highpass for cymbals and brilliance
-      dspAirFilter = ctx.createBiquadFilter();
-      dspAirFilter.type = 'highpass';
-      dspAirFilter.Q.value = 0.707;
-      dspAirGain = ctx.createGain();
-      dspAirGain.gain.value = 0.30;
-
-      midNode.connect(dspAirFilter);
-      dspAirFilter.connect(dspAirGain);
-      dspAirGain.connect(mProcessedNode);
-
-      // Vocal Notch & Depth
-      dspNotchFilter1 = ctx.createBiquadFilter();
-      dspNotchFilter1.type = 'notch';
-      dspNotchFilter2 = ctx.createBiquadFilter();
-      dspNotchFilter2.type = 'notch';
-      dspNotchFilter2.Q.value = 2.0;
-
-      dspVocalBandGain = ctx.createGain();
-      dspVocalBandGain.gain.value = 0.0;
-
-      midNode.connect(dspNotchFilter1);
-      dspNotchFilter1.connect(dspNotchFilter2);
-      dspNotchFilter2.connect(dspVocalBandGain);
-      dspVocalBandGain.connect(mProcessedNode);
-
-      // High-Fidelity Stereo Reconstruction
-      const merger = ctx.createChannelMerger(2);
-      const sideInverter = ctx.createGain();
-      sideInverter.gain.value = -1.0;
-      sideNode.connect(sideInverter);
-
-      mProcessedNode.connect(merger, 0, 0);
-      sideNode.connect(merger, 0, 0);
-
-      mProcessedNode.connect(merger, 0, 1);
-      sideInverter.connect(merger, 0, 1);
-
-      dspMakeupGain = ctx.createGain();
-      merger.connect(dspMakeupGain);
-
-      // Instant A/B Crossfade Gains
-      dspDryGain = ctx.createGain();
-      dspWetGain = ctx.createGain();
-      dspDryGain.gain.value = isMinusovActive ? 0.0 : 1.0;
-      dspWetGain.gain.value = isMinusovActive ? 1.0 : 0.0;
-
-      previewSource.connect(dspDryGain);
-      dspMakeupGain.connect(dspWetGain);
-
-      const previewOut = ctx.createGain();
-      dspDryGain.connect(previewOut);
-      dspWetGain.connect(previewOut);
-
-      previewOut.connect(ctx.destination);
-      previewSource.connect(splitter);
-
-      applyLiveDSPNodes();
-
-      const startSec = Math.max(0, Math.min(offset, buffer.duration - 0.2));
-      previewSource.start(0, startSec);
-      previewStartTime = ctx.currentTime - startSec;
-      isTesting = true;
-
-      if (instTestLabel) instTestLabel.textContent = 'Остановить прослушивание';
-      if (instTestIcon) instTestIcon.innerHTML = '<use href="#icon-pause"></use>';
-      if (audioIndicator) audioIndicator.style.opacity = '1';
-
-      previewSource.onended = () => {
-        if (isTesting && ctx.currentTime - previewStartTime >= buffer.duration - 0.5) {
-          stopStudioPreview();
-        }
-      };
-
-      function trackLoop() {
-        if (!isTesting) return;
-        const cur = ctx.currentTime - previewStartTime;
-        const dur = buffer.duration;
-        if (previewScrubber) {
-          const pct = Math.min(100, (cur / dur) * 100);
-          previewScrubber.value = pct;
-          previewScrubber.style.setProperty('--range-progress', pct + '%');
-        }
-        if (previewTimeEl) {
-          previewTimeEl.textContent = `${formatTime(cur)} / ${formatTime(dur)}`;
-        }
-        previewAnimId = requestAnimationFrame(trackLoop);
-      }
-      previewAnimId = requestAnimationFrame(trackLoop);
-    }
-
-    instTestBtn?.addEventListener('click', () => {
-      if (isTesting) {
-        stopStudioPreview();
-      } else {
-        startStudioPreview(0);
-      }
-    });
-
-    instToggleModeBtn?.addEventListener('click', () => {
-      isMinusovActive = !isMinusovActive;
-      if (dspDryGain && dspWetGain && previewAudioCtx) {
-        const t = previewAudioCtx.currentTime;
-        dspDryGain.gain.setValueAtTime(isMinusovActive ? 0.0 : 1.0, t);
-        dspWetGain.gain.setValueAtTime(isMinusovActive ? 1.0 : 0.0, t);
-      }
-      if (instModeLabel) {
-        instModeLabel.innerHTML = isMinusovActive ? 'Режим: <strong>Минусовка (DSP)</strong>' : 'Режим: <strong>Оригинал (с голосом)</strong>';
-      }
-      showToast(isMinusovActive ? 'Включен режим минусовки' : 'Включен оригинальный звук');
-    });
-
-    previewScrubber?.addEventListener('input', () => {
-      const buffer = activeStudioBuffer || studioAudioBuf;
-      if (!buffer) return;
-      const targetSec = (Number(previewScrubber.value) / 100) * buffer.duration;
-      startStudioPreview(targetSec);
-    });
-
-    // ----------------------------------------------------
     // BUILD .OUMP3 CONTAINER
     // ----------------------------------------------------
     document.getElementById('studio-build-oump3-btn')?.addEventListener('click', async () => {
@@ -6353,8 +5980,6 @@
         .join('\n');
 
       const isExplicitChecked = !!document.getElementById('studio-explicit-toggle')?.checked;
-      const isInstChecked = !!instToggle?.checked;
-      const dspConfig = isInstChecked ? getStudioDSPConfig() : null;
       const activeChips = Array.from(document.querySelectorAll('#studio-genres-chips .chip.active')).map(c => c.textContent.trim());
       const selectedGenres = activeChips.length > 0 ? activeChips : ['Pop', 'Electronic', 'Indie'];
       const activeMoods = Array.from(document.querySelectorAll('#studio-mood-chips .chip.active')).map(c => c.getAttribute('data-mood')).filter(Boolean);
@@ -6371,8 +5996,8 @@
           hasLyrics: !!lrcText,
           isExplicit: isExplicitChecked,
           explicit: isExplicitChecked,
-          hasInstrumental: isInstChecked,
-          instrumentalConfig: dspConfig,
+          hasInstrumental: false,
+          instrumentalConfig: null,
           thumbBase64,
           audioBlob: trimmedBlob || originalBlob,
           lyricsText: lrcText
@@ -7258,29 +6883,11 @@
       const titleEl = document.getElementById('lyrics-track-title');
       const artistEl = document.getElementById('lyrics-track-artist');
       const explicitBadge = document.getElementById('lyrics-explicit-badge');
-      const vocalBtn = document.getElementById('lyrics-vocal-remover-toggle');
 
       if (coverImg) coverImg.src = track.coverUrl || track.thumbBase64 || 'assets/oumusic.png';
       if (titleEl) titleEl.textContent = track.title || 'Трек';
       if (artistEl) artistEl.textContent = track.artist || 'Исполнитель';
       if (explicitBadge) explicitBadge.style.display = (track.isExplicit || track.explicit) ? 'inline-block' : 'none';
-
-      // Instrumental / Vocal remover availability
-      const hasInst = track.hasStudioInstrumental || track.hasInstrumental || track.id === 'seroga_pirat_prosti' || track.id === 'sqwore_barry_dylan';
-      if (vocalBtn) {
-        if (!hasInst) {
-          vocalBtn.style.opacity = '0.45';
-          vocalBtn.style.cursor = 'not-allowed';
-          vocalBtn.title = 'Минусовка недоступна (не создана автором)';
-          vocalBtn.classList.remove('active');
-          engine.setVocalRemover(false);
-        } else {
-          vocalBtn.style.opacity = '1';
-          vocalBtn.style.cursor = 'pointer';
-          vocalBtn.title = track.hasStudioInstrumental ? 'Студийная минусовка (AI Demucs)' : 'Отключить / Включить голос исполнителя';
-          vocalBtn.classList.toggle('active', engine.vocalRemoverActive);
-        }
-      }
 
       // Reset lyrics scroll container to top for new track
       const lyricsContainer = document.getElementById('lyrics-scroll-container');
@@ -7312,53 +6919,6 @@
       } catch (e) {}
     }
     window.updateKaraokeTrackUI = updateKaraokeTrackUI;
-
-    // Vocal Remover Toggle with Studio Instrumental & M-Core DSP Fallback
-    const vocalBtn = document.getElementById('lyrics-vocal-remover-toggle');
-    vocalBtn?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const hasInst = !!(currentTrack?.hasStudioInstrumental || currentTrack?.hasInstrumental || currentTrack?.instrumentalConfig || currentTrack?.id === 'seroga_pirat_prosti' || currentTrack?.id === 'sqwore_barry_dylan');
-      if (!hasInst) {
-        showToast('Для этого трека автор не настроил минусовку');
-        return;
-      }
-
-      const willBeActive = !engine.vocalRemoverActive;
-
-      // Studio Instrumental branch (Pre-rendered AI Demucs)
-      if (currentTrack?.hasStudioInstrumental || typeof currentTrack?.getInstrumentalBlob === 'function' || currentTrack?.instrumentalBlob) {
-        if (willBeActive) {
-          if (!currentTrack.instrumentalBlob && typeof currentTrack.getInstrumentalBlob === 'function') {
-            showToast('Подгрузка студийной минусовки...', 1500);
-            try {
-              currentTrack.instrumentalBlob = await currentTrack.getInstrumentalBlob();
-            } catch (err) {
-              console.warn('[ouMusic] Error unpacking instrumental stem:', err);
-            }
-          }
-
-          if (currentTrack.instrumentalBlob) {
-            await engine.switchToInstrumental(currentTrack.instrumentalBlob);
-            vocalBtn.classList.add('active');
-            showToast('Студийная минусовка (AI Demucs)');
-            return;
-          }
-        } else {
-          if (engine.isUsingStudioInstrumental && (currentTrack.originalAudioBlob || currentTrack.audioBlob)) {
-            await engine.switchToOriginal(currentTrack.originalAudioBlob || currentTrack.audioBlob);
-            vocalBtn.classList.remove('active');
-            showToast('Оригинал с голосом');
-            return;
-          }
-        }
-      }
-
-      // Fallback to M-Core DSP
-      const config = currentTrack?.instrumentalConfig || 'balanced';
-      engine.setVocalRemover(willBeActive, config);
-      vocalBtn.classList.toggle('active', willBeActive);
-      showToast(willBeActive ? 'Минусовка включена (M-Core DSP)' : 'Оригинал с голосом');
-    });
 
     // Karaoke Cover Controls: Play/Pause, Prev, Next
     const ctrlPlay = document.getElementById('lyrics-ctrl-play');
@@ -8538,20 +8098,6 @@
       if (isAdaptive) {
         adaptiveBtn?.classList.add('active');
       }
-
-      // Vocal depth setting wireup
-      const vocalDepthSelect = document.getElementById('setting-vocal-depth');
-      if (vocalDepthSelect) {
-        const savedDepth = localStorage.getItem('oumusic_vocal_depth') || 'balanced';
-        vocalDepthSelect.value = savedDepth;
-        vocalDepthSelect.addEventListener('change', () => {
-          const val = vocalDepthSelect.value;
-          try { localStorage.setItem('oumusic_vocal_depth', val); } catch (e) {}
-          if (engine.vocalRemoverActive) {
-            engine.setVocalRemover(true, val);
-          }
-        });
-      }
     } catch (e) {}
 
     // Normalizer switch
@@ -9428,18 +8974,18 @@
       const plId = 'imported_' + Date.now();
       const newPl = {
         id: plId,
-        title: 'Импортированный плейлист (TuneMyMusic)',
+        name: 'Импортированный плейлист (TuneMyMusic)',
         trackIds: [...new Set(importedMatchedTrackIds)],
-        coverUrl: 'assets/oumusic.png',
         createdAt: new Date().toISOString()
       };
-      if (!window.userPlaylists) window.userPlaylists = [];
-      window.userPlaylists.push(newPl);
-      try {
-        localStorage.setItem('oumusic_user_playlists', JSON.stringify(window.userPlaylists));
-      } catch (e) {}
+      const plStore = getStore('playlists', 'readwrite');
+      if (plStore) plStore.put(newPl);
+      if (window.OUMusicCloudSync && typeof window.OUMusicCloudSync.scheduleSync === 'function') {
+        window.OUMusicCloudSync.scheduleSync();
+      }
+      renderPlaylistsGrid();
 
-      showToast(`Плейлист "${newPl.title}" успешно сохранен в вашу медиатеку!`);
+      showToast(`Плейлист "${newPl.name}" успешно сохранен в вашу медиатеку!`);
       if (importerSaveBtn) importerSaveBtn.style.display = 'none';
       if (importerReportContainer) importerReportContainer.style.display = 'none';
     });
@@ -9900,8 +9446,10 @@
               artist: unp.meta.artist || 'Неизвестный исполнитель',
               duration: unp.meta.duration || 180,
               isLocal: true,
-              hasInstrumental: !!unp.meta.hasInstrumental,
-              instrumentalConfig: unp.meta.instrumentalConfig || null,
+              isUploadedLocal: true,
+              syncPath: `manual_tracks/${id}.oump3`,
+              hasInstrumental: false,
+              instrumentalConfig: null,
               isExplicit: !!(unp.meta.isExplicit || unp.meta.explicit),
               thumbBase64: unp.meta.thumbBase64 || null
             };
@@ -9910,6 +9458,9 @@
             catalogTracks.push(meta);
             renderCatalogFeed(catalogTracks);
             renderManualTracksFeed();
+            if (window.OUMusicCloudSync && typeof window.OUMusicCloudSync.scheduleSync === 'function') {
+              window.OUMusicCloudSync.scheduleSync();
+            }
             alert(`Трек "${meta.artist} — ${meta.title}" успешно сохранен локально!`);
           } catch (err) {
             alert('Ошибка загрузки .oump3: ' + err.message);
@@ -11712,10 +11263,74 @@
   setTimeout(updateMobileNavPill, 30);
   setTimeout(initMobileNavDrag, 30);
 
-  // Custom Right-Click Context Menu (replaces native browser contextmenu cleanly)
+  // Viewport-Safe Verified Checkmark Popover (prevents horizontal clipping on mobile phones)
+  (function initVerifiedBadgePopover() {
+    if (typeof document === 'undefined') return;
+    let popEl = null;
+    let currentTargetBadge = null;
+
+    function hidePopover() {
+      if (popEl) {
+        popEl.style.display = 'none';
+      }
+      if (currentTargetBadge) {
+        currentTargetBadge.classList.remove('tooltip-open');
+        currentTargetBadge = null;
+      }
+    }
+
+    function showPopoverFor(badgeEl) {
+      if (!badgeEl) return;
+      if (!popEl) {
+        popEl = document.createElement('div');
+        popEl.id = 'oumusic-verified-popover';
+        popEl.className = 'oumusic-verified-popover';
+        popEl.style.display = 'none';
+        document.body.appendChild(popEl);
+      }
+      const inlineText = badgeEl.querySelector('.tooltip-box')?.textContent?.trim();
+      popEl.textContent = inlineText || 'Данный профиль официально верифицирован как артист на ouMusic';
+      popEl.style.left = '0px';
+      popEl.style.top = '0px';
+      popEl.style.display = 'block';
+      badgeEl.classList.add('tooltip-open');
+      currentTargetBadge = badgeEl;
+
+      // Measure unconstrained and clamp strictly inside [12px, window.innerWidth - 12px]
+      const bRect = badgeEl.getBoundingClientRect();
+      const pRect = popEl.getBoundingClientRect();
+      const pad = 12;
+      const desiredLeft = bRect.left + bRect.width / 2 - pRect.width / 2;
+      const clampedLeft = Math.max(pad, Math.min(window.innerWidth - pRect.width - pad, desiredLeft));
+      let top = bRect.top - pRect.height - 8;
+      if (top < pad) {
+        top = Math.min(window.innerHeight - pRect.height - pad, bRect.bottom + 8);
+      }
+      popEl.style.left = `${Math.round(clampedLeft)}px`;
+      popEl.style.top = `${Math.round(top)}px`;
+    }
+
+    document.addEventListener('click', (e) => {
+      const badge = e.target.closest?.('.badge-verified');
+      if (badge) {
+        e.stopPropagation();
+        e.preventDefault();
+        if (currentTargetBadge === badge && popEl && popEl.style.display === 'block') {
+          hidePopover();
+        } else {
+          showPopoverFor(badge);
+        }
+        return;
+      }
+      hidePopover();
+    }, true);
+  })();
+
+  // Custom Right-Click Context Menu (stays open until user clicks elsewhere or presses Escape)
   (function initCustomContextMenu() {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     let menuEl = null;
+    let menuOpenedAt = 0;
 
     function ensureMenu() {
       const host = document.body || document.documentElement;
@@ -11819,6 +11434,7 @@
         if (nextBtn) nextBtn.style.display = 'none';
       }
 
+      menuOpenedAt = Date.now();
       el.style.display = 'flex';
       el.classList.add('active');
       const rect = el.getBoundingClientRect();
@@ -11835,7 +11451,8 @@
     }, true);
 
     document.addEventListener('pointerdown', (e) => {
-      if (e.button === 2) return;
+      if (e.button === 2 || (e.buttons & 2)) return;
+      if (Date.now() - menuOpenedAt < 180) return;
       if (menuEl && menuEl.classList.contains('active') && !menuEl.contains(e.target)) {
         hideMenu();
       }
@@ -11843,6 +11460,4 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') hideMenu();
     });
-    window.addEventListener('scroll', hideMenu, true);
-    window.addEventListener('resize', hideMenu);
   })();
