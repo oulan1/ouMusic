@@ -31,10 +31,10 @@
   <link rel="icon" type="image/png" href="assets/oumusic.png">
 
   <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=2.7.53">
-  <link rel="stylesheet" href="css/main.css?v=2.7.53">
-  <link rel="stylesheet" href="css/components.css?v=2.7.53">
-  <link rel="stylesheet" href="css/player.css?v=2.7.53">
+  <link rel="stylesheet" href="css/tokens.css?v=2.7.54">
+  <link rel="stylesheet" href="css/main.css?v=2.7.54">
+  <link rel="stylesheet" href="css/components.css?v=2.7.54">
+  <link rel="stylesheet" href="css/player.css?v=2.7.54">
 
   <!-- Local JSZip bundle for 100% offline & fast .oump3/.oulist packaging, with CDN fallback -->
   <script src="js/vendor/jszip.min.js"></script>
@@ -45,7 +45,7 @@
   </script>
 
   <!-- ybouane/liquidglass WebGL Engine: Local bundle with jsdelivr CDN fallback -->
-  <script src="js/vendor/liquidglass.js?v=2.7.53"></script>
+  <script src="js/vendor/liquidglass.js?v=2.7.54"></script>
   <script>
     if (typeof window.LiquidGlass === 'undefined') {
       document.write('<script type="module">import { LiquidGlass, DEFAULTS } from "https://cdn.jsdelivr.net/npm/@ybouane/liquidglass/dist/index.js"; window.LiquidGlass = LiquidGlass; window.LiquidGlassDefaults = DEFAULTS;<\/script>');
@@ -56,6 +56,11 @@
   <!-- Inlined SVG icons container for 100% offline and file:// reliability -->
   <svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
     <defs>
+      <linearGradient id="oumusicVerifiedGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#38BDF8"/>
+        <stop offset="55%" stop-color="#6366F1"/>
+        <stop offset="100%" stop-color="#A855F7"/>
+      </linearGradient>
       <!-- Play -->
       <symbol id="icon-play" viewBox="0 0 24 24">
         <path fill="currentColor" d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14z"/>
@@ -114,10 +119,11 @@
         <path fill="currentColor" d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
       </symbol>
 
-      <!-- Verified Badge (Music Note with check badge) -->
+      <!-- Verified Badge (Modern Rosette Check Seal) -->
       <symbol id="icon-verified" viewBox="0 0 24 24">
-        <path fill="#9C27B0" d="M12 2l2.4 2.2 3.2-.6 1.3 3 3 1.2-.5 3.2 2.2 2.4-2.2 2.4.5 3.2-3 1.2-1.3 3-3.2-.6L12 22l-2.4-2.2-3.2.6-1.3-3-3-1.2.5-3.2L0.4 10.6l2.2-2.4-.5-3.2 3-1.2 1.3-3 3.2.6L12 2z"/>
-        <path fill="#FFFFFF" d="M12 6.5v6.2c-.4-.2-.9-.3-1.5-.3-1.7 0-3 1.3-3 3s1.3 3 3 3 3-1.3 3-3V9h3V6.5h-4.5z"/>
+        <path fill="url(#oumusicVerifiedGrad)" d="M12 1.5l2.2 1.75 2.75-.45 1.15 2.55 2.55 1.15-.45 2.75L22.5 12l-1.75 2.2.45 2.75-2.55 1.15-1.15 2.55-2.75-.45L12 22.5l-2.2-1.75-2.75.45-1.15-2.55-2.55-1.15.45-2.75L1.5 12l1.75-2.2-.45-2.75 2.55-1.15 1.15-2.55 2.75.45L12 1.5z"/>
+        <path fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="0.9" d="M12 2.9l1.95 1.55 2.45-.4 1.02 2.26 2.26 1.02-.4 2.45L21.1 12l-1.55 1.95.4 2.45-2.26 1.02-1.02 2.26-2.45-.4L12 21.1l-1.95-1.55-2.45.4-1.02-2.26-2.26-1.02.4-2.45L2.9 12l1.55-1.95-.4-2.45 2.26-1.02 1.02-2.26 2.45.4L12 2.9z"/>
+        <path fill="none" stroke="#FFFFFF" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" d="M8.3 12.4l2.45 2.45 5.15-5.3"/>
       </symbol>
 
       <!-- More Vert (3 dots) -->
@@ -238,6 +244,11 @@
       <!-- Chevron Right -->
       <symbol id="icon-chevron-right" viewBox="0 0 24 24">
         <path fill="currentColor" d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>
+      </symbol>
+
+      <!-- Chevron Left -->
+      <symbol id="icon-chevron-left" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>
       </symbol>
 
       <!-- Scissors / Trimmer -->
@@ -398,6 +409,7 @@
 
             <!-- Majestic Dynamic Wave Sphere Canvas & Center Morph Play/Pause Button -->
             <div class="wave-visualizer-container" id="wave-visualizer-container" title="Нажмите для пуска/паузы · Свайп влево: далее · Свайп вправо: дизлайк">
+              <div class="wave-drag-action-hint" id="wave-drag-action-hint" aria-live="polite"></div>
               <canvas id="wave-sphere-canvas" class="wave-sphere-canvas" width="600" height="600"></canvas>
               <button class="wave-center-fab" id="wave-center-fab" title="Пуск / Пауза">
                 <svg class="svg-icon" id="wave-center-icon"><use href="#icon-play"></use></svg>
@@ -710,6 +722,7 @@
             <button class="settings-tab-pill" data-settings-tab="account" type="button">Аккаунт и облако</button>
             <button class="settings-tab-pill" data-settings-tab="appearance" type="button">Внешний вид</button>
             <button class="settings-tab-pill" data-settings-tab="studio" type="button">Моя Студия</button>
+            <button class="settings-tab-pill" data-settings-tab="publish" type="button">Заявки и бот</button>
             <button class="settings-tab-pill" data-settings-tab="importer" type="button">Перенос плейлистов</button>
             <button class="settings-tab-pill" data-settings-tab="storage" type="button">Управление памятью</button>
             <button class="settings-tab-pill" data-settings-tab="perf" type="button">Производительность</button>
@@ -802,6 +815,54 @@
               <svg class="svg-icon" style="width: 18px; height: 18px; fill: currentColor;"><use href="#icon-studio"></use></svg>
               <span>Открыть мастер создания треков</span>
             </button>
+          </div>
+
+          <!-- Submissions & Telegram Bot (@ouMusicRobot) in Settings -->
+          <div data-settings-group="publish" class="publish-bot-settings-card" style="background: var(--md-sys-color-surface-container); border-radius: var(--md-shape-corner-large); padding: 20px; margin-bottom: 16px; border: 1px solid rgba(255, 255, 255, 0.08);">
+            <div style="font-weight: 800; font-size: 1.08rem; margin-bottom: 6px; display: flex; align-items: center; gap: 10px;">
+              <svg class="svg-icon" style="width: 22px; height: 22px; fill: var(--md-sys-color-primary);"><use href="#icon-upload"></use></svg>
+              <span>Заявки и публикация в ouMusic</span>
+            </div>
+            <p style="font-size: 0.84rem; color: var(--md-sys-color-outline); line-height: 1.5; margin-bottom: 16px;">
+              Все заявки на добавление музыки, публикацию авторских треков и верификацию профилей принимаются через официального Telegram-бота <strong style="color: #FFFFFF;">@ouMusicRobot</strong>.
+            </p>
+
+            <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px;">
+              <div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);">
+                <div style="width: 26px; height: 26px; border-radius: 50%; background: var(--md-sys-color-primary); color: #FFF; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.82rem; flex-shrink: 0;">1</div>
+                <div>
+                  <div style="font-weight: 700; font-size: 0.9rem; color: #FFFFFF;">Запрос трека в каталог сайта</div>
+                  <div style="font-size: 0.8rem; color: var(--md-sys-color-on-surface-variant); margin-top: 2px; line-height: 1.45;">
+                    Отправьте боту название нужной композиции в формате <code style="background: rgba(255,255,255,0.08); padding: 1px 6px; border-radius: 6px; color: #E2E8F0;">Артист - Название трека</code> — модерация соберет обложку, аудио и караоке-текст.
+                  </div>
+                </div>
+              </div>
+
+              <div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);">
+                <div style="width: 26px; height: 26px; border-radius: 50%; background: #06B6D4; color: #FFF; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.82rem; flex-shrink: 0;">2</div>
+                <div>
+                  <div style="font-weight: 700; font-size: 0.9rem; color: #FFFFFF;">Публикация готового .oump3 из Студии</div>
+                  <div style="font-size: 0.8rem; color: var(--md-sys-color-on-surface-variant); margin-top: 2px; line-height: 1.45;">
+                    Соберите релиз в разделе «Моя Студия» с обложкой, жанрами и таймингами и отправьте файл .oump3 прямо в бота на публикацию.
+                  </div>
+                </div>
+              </div>
+
+              <div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);">
+                <div style="width: 26px; height: 26px; border-radius: 50%; background: #10B981; color: #FFF; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.82rem; flex-shrink: 0;">3</div>
+                <div>
+                  <div style="font-weight: 700; font-size: 0.9rem; color: #FFFFFF;">Верификация артиста (синяя галочка)</div>
+                  <div style="font-size: 0.8rem; color: var(--md-sys-color-on-surface-variant); margin-top: 2px; line-height: 1.45;">
+                    Оформите заявку на подтверждение профиля артиста, прикрепление аватарки, вертикального баннера 3:4 и получение галочки в поиске.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <a href="https://t.me/ouMusicRobot" target="_blank" rel="noopener noreferrer" class="btn btn-primary" id="settings-open-telegram-bot-btn" style="width: 100%; justify-content: center; padding: 12px 18px; font-weight: 750; font-size: 0.95rem; border-radius: 14px; background: linear-gradient(135deg, #0088CC, #2563EB); color: #FFFFFF; text-decoration: none; display: inline-flex; align-items: center; gap: 8px;">
+              <svg class="svg-icon" style="width: 18px; height: 18px; fill: currentColor;"><use href="#icon-share"></use></svg>
+              <span>Перейти в бота @ouMusicRobot</span>
+            </a>
           </div>
 
           <!-- Transfer Playlist from Other Services -->
@@ -1126,7 +1187,7 @@
               </button>
             </div>
             <div style="font-size: 0.75rem; color: var(--md-sys-color-outline); margin-top: 14px;">
-              Версия: <span id="app-version-label">2.7.53</span> • Разработчик: oulan1
+              Версия: <span id="app-version-label">2.7.54</span> • Разработчик: oulan1
             </div>
           </div>
 
@@ -1231,7 +1292,7 @@
               Создано компанией <span style="color: var(--md-sys-color-primary); font-weight: 800;">ouForge™</span> в 2026 году
             </div>
             <div style="font-size: 0.75rem; margin-top: 6px; opacity: 0.65;">
-              Версия 2.7.53 • All Rights Reserved
+              Версия 2.7.54 • All Rights Reserved
             </div>
           </div>
         </section>
@@ -1250,10 +1311,6 @@
                 Пошаговый конструктор трека: 1. Метаданные → 2. Аудио → 3. Текст
               </p>
             </div>
-            <button class="btn btn-tonal" id="open-release-apply-btn" style="border: 1px solid var(--md-sys-color-primary); color: #FFF;">
-              <svg class="svg-icon" style="width: 18px; height: 18px;"><use href="#icon-upload"></use></svg>
-              <span>Подать заявку на публикацию</span>
-            </button>
           </div>
 
           <!-- Step Navigation Bar (3 Clickable Step Tabs) -->
@@ -1490,50 +1547,34 @@
 
         <!-- SCREEN 7: ARTIST PROFILE -->
         <section class="screen" id="screen-artist">
-          <!-- Artist Banner Container -->
-          <div id="artist-banner-box" style="width: 100%; height: 210px; border-radius: 24px; overflow: hidden; position: relative; background: linear-gradient(135deg, #1e1b4b, #311042, #111116); border: 1px solid rgba(255, 255, 255, 0.1);">
-            <img id="artist-banner-img" src="" alt="Banner" style="width: 100%; height: 100%; object-fit: cover; display: none;">
-            <div style="position: absolute; inset: 0; background: linear-gradient(to top, rgba(17, 17, 22, 0.95) 0%, rgba(17, 17, 22, 0.4) 60%, transparent 100%);"></div>
-          </div>
-
-          <!-- Artist Hero: Avatar + Info (Responsive & aligned) -->
-          <div class="artist-hero-row" style="display: flex; align-items: flex-end; gap: 20px; padding: 0 16px; margin-top: -46px; position: relative; z-index: 2; flex-wrap: wrap;">
-            <div id="artist-avatar-wrap" style="width: 92px; height: 92px; border-radius: 50%; overflow: hidden; border: 4px solid var(--md-sys-color-surface); background: #22232B; flex-shrink: 0; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.65); display: flex; align-items: center; justify-content: center;">
-              <img id="artist-avatar-img" src="" alt="Avatar" style="width: 100%; height: 100%; object-fit: cover; display: none;">
-              <span id="artist-avatar-initials" style="font-size: 2rem; font-weight: 800; color: #FFFFFF; font-family: var(--font-family-ys), sans-serif;">AR</span>
-            </div>
-            <div style="flex: 1; min-width: 200px; padding-bottom: 6px;">
-              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                <h2 id="artist-name-title" style="font-size: 1.6rem; font-weight: 850; font-family: var(--font-family-ys), sans-serif; color: #FFFFFF; margin: 0;">Артист</h2>
-                <div id="artist-verified-badge" class="badge-verified" style="display: none;" title="Официально подтверждённый артист на ouMusic">
-                  <svg class="svg-icon" style="width: 18px; height: 18px;"><use href="#icon-verified"></use></svg>
-                  <div class="tooltip-box">Данный профиль официально верифицирован как артист на ouMusic</div>
+          <!-- Vertical 3:4 Hero Banner + Bottom Blur Name/Listens + Centered 1:1 Avatar Below -->
+          <div class="artist-hero-showcase">
+            <div class="artist-banner-vertical-box" id="artist-banner-box">
+              <img id="artist-banner-img" src="" alt="Banner" class="artist-banner-vertical-img" style="display: none;">
+              <div class="artist-banner-blur-scrim"></div>
+              <div class="artist-banner-overlay-meta">
+                <div class="artist-name-row">
+                  <h2 id="artist-name-title" class="artist-name-heading">Артист</h2>
+                  <div id="artist-verified-badge" class="badge-verified" style="display: none;" title="Официально подтверждённый артист на ouMusic">
+                    <svg class="svg-icon"><use href="#icon-verified"></use></svg>
+                    <div class="tooltip-box">Данный профиль официально верифицирован как артист на ouMusic</div>
+                  </div>
                 </div>
+                <div id="artist-monthly-listens" class="artist-monthly-listens">0 прослушиваний за месяц</div>
               </div>
-              <div id="artist-tracks-counter" style="font-size: 0.85rem; color: var(--md-sys-color-outline); margin-top: 4px;">0 треков в медиатеке</div>
+            </div>
+
+            <div class="artist-avatar-standalone-wrap">
+              <div id="artist-avatar-wrap" class="artist-avatar-circle">
+                <img id="artist-avatar-img" src="" alt="Avatar" style="width: 100%; height: 100%; object-fit: cover; display: none;">
+                <span id="artist-avatar-initials" class="artist-avatar-initials">AR</span>
+              </div>
+              <div id="artist-tracks-counter" class="artist-tracks-subcounter">0 треков в каталоге</div>
             </div>
           </div>
 
-          <!-- Awards & Showcase Card -->
-          <div id="artist-awards-card" style="margin-top: 18px; padding: 16px 20px; border-radius: 20px; background: linear-gradient(135deg, rgba(255, 215, 0, 0.08), rgba(255, 255, 255, 0.03)); border: 1px solid rgba(255, 215, 0, 0.25); display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
-            <div style="display: flex; align-items: center; gap: 12px;">
-              <div style="width: 44px; height: 44px; border-radius: 14px; background: linear-gradient(135deg, #F59E0B, #D97706); display: flex; align-items: center; justify-content: center; color: #FFFFFF; box-shadow: 0 6px 18px rgba(245, 158, 11, 0.4); flex-shrink: 0;">
-                <svg class="svg-icon" style="width: 24px; height: 24px; fill: currentColor;"><use href="#icon-trophy"></use></svg>
-              </div>
-              <div>
-                <div style="font-weight: 750; font-size: 1rem; color: #FFFFFF;">Награды и достижения</div>
-                <div id="artist-month-wins-container" style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px;"></div>
-              </div>
-            </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <span style="display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 9999px; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.35); font-size: 0.78rem; font-weight: 700; color: #FBBF24;">
-                <svg class="svg-icon" style="width: 14px; height: 14px; fill: currentColor;"><use href="#icon-shield-check"></use></svg>
-                M-Core Artist
-              </span>
-            </div>
-          </div>
           <!-- Actions -->
-          <div style="display: flex; gap: 10px; margin: 20px 0;">
+          <div class="artist-actions-bar">
             <button class="btn btn-primary" id="artist-play-all-btn">
               <svg class="svg-icon" style="width: 18px; height: 18px;"><use href="#icon-play"></use></svg>
               <span>Слушать все</span>
@@ -1544,9 +1585,41 @@
             </button>
           </div>
 
-          <!-- Artist Releases -->
-          <div class="section-header">
-            <h3 class="section-title">Треки и релизы</h3>
+          <!-- New Releases (last 30 days, 3-per-column swipe strip, up to 12 tracks) -->
+          <div id="artist-new-releases-section" style="display: none; margin-bottom: 22px;">
+            <div class="section-header" style="margin-bottom: 10px;">
+              <h3 class="section-title">Новые релизы</h3>
+              <span class="artist-section-hint" id="artist-new-releases-count">За последний месяц</span>
+            </div>
+            <div class="artist-new-releases-strip" id="artist-new-releases-strip">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+
+          <!-- Redesigned Awards & Achievements Banner -->
+          <div id="artist-awards-card" class="artist-awards-banner">
+            <div class="artist-awards-glow"></div>
+            <div class="artist-awards-left">
+              <div class="artist-awards-emblem">
+                <svg class="svg-icon"><use href="#icon-trophy"></use></svg>
+              </div>
+              <div class="artist-awards-info">
+                <div class="artist-awards-kicker">ДОСТИЖЕНИЯ ПЛАТФОРМЫ</div>
+                <div class="artist-awards-title">Награды и достижения</div>
+                <div id="artist-month-wins-container" class="artist-awards-subtitle"></div>
+              </div>
+            </div>
+            <div class="artist-awards-right">
+              <span class="artist-awards-pill">
+                <svg class="svg-icon" style="width: 14px; height: 14px; fill: currentColor;"><use href="#icon-shield-check"></use></svg>
+                <span>M-Core Artist</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- Full Artist Releases -->
+          <div class="section-header" style="margin-top: 22px;">
+            <h3 class="section-title">Все треки и релизы</h3>
           </div>
           <div class="tracks-list" id="artist-tracks-list">
             <!-- Dynamic artist tracks -->
@@ -2054,63 +2127,60 @@
     </div>
   </div>
 
-  <!-- MODAL: YEAR RECAP STORIES (Spotify Wrapped & Apple Replay Style) -->
-  <div class="dialog-backdrop" id="recap-stories-dialog" style="display: none;">
-    <div class="dialog-card recap-card" id="recap-card-container" style="background: linear-gradient(150deg, #18122B 0%, #0F0A1C 50%, #08060E 100%); border: 1px solid rgba(139, 92, 246, 0.45); max-width: 440px; width: 100%; padding: 22px 20px 18px 20px; text-align: center; border-radius: 28px; box-shadow: 0 25px 60px rgba(0,0,0,0.85), 0 0 40px rgba(139,92,246,0.3); position: relative; overflow: hidden;">
-      
-      <!-- Ambient light effect -->
-      <div id="recap-ambient-glow" style="position: absolute; top: -50px; left: 50%; transform: translateX(-50%); width: 280px; height: 280px; border-radius: 50%; background: radial-gradient(circle, rgba(139, 92, 246, 0.4) 0%, transparent 70%); pointer-events: none; filter: blur(35px);"></div>
+  <!-- MODAL: YEAR RECAP STORIES (Instagram Stories Style + Chorus Audio) -->
+  <div class="dialog-backdrop recap-stories-backdrop" id="recap-stories-dialog" style="display: none;">
+    <div class="dialog-card recap-card recap-stories-shell" id="recap-card-container">
+      <!-- Dynamic animated gradient & geometric background -->
+      <div class="recap-story-bg" id="recap-story-bg"></div>
+      <div class="recap-story-shapes" id="recap-story-shapes" aria-hidden="true"></div>
 
-      <!-- Stories progress bars (5 slides) -->
-      <div style="display: flex; gap: 5px; margin-bottom: 16px; position: relative; z-index: 2;" id="recap-progress-bars">
-        <div class="achievement-progress-bar" style="flex: 1; height: 3.5px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden;"><div class="achievement-progress-fill" style="width: 100%; height: 100%; background: #FFF; transition: width 0.3s ease;"></div></div>
-        <div class="achievement-progress-bar" style="flex: 1; height: 3.5px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden;"><div class="achievement-progress-fill" style="width: 0%; height: 100%; background: #FFF; transition: width 0.3s ease;"></div></div>
-        <div class="achievement-progress-bar" style="flex: 1; height: 3.5px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden;"><div class="achievement-progress-fill" style="width: 0%; height: 100%; background: #FFF; transition: width 0.3s ease;"></div></div>
-        <div class="achievement-progress-bar" style="flex: 1; height: 3.5px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden;"><div class="achievement-progress-fill" style="width: 0%; height: 100%; background: #FFF; transition: width 0.3s ease;"></div></div>
-        <div class="achievement-progress-bar" style="flex: 1; height: 3.5px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden;"><div class="achievement-progress-fill" style="width: 0%; height: 100%; background: #FFF; transition: width 0.3s ease;"></div></div>
-      </div>
+      <!-- Segmented Instagram-style auto-advance bars -->
+      <div class="recap-progress-bars" id="recap-progress-bars"></div>
 
-      <!-- Top Story Header with Close Button -->
-      <div style="display: flex; justify-content: space-between; align-items: center; position: relative; z-index: 2; margin-bottom: 12px; padding: 0 4px;">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <img src="assets/oumusic.png" alt="Logo" style="width: 26px; height: 26px; border-radius: 6px;">
-          <span style="font-weight: 800; font-size: 0.92rem; letter-spacing: 0.5px; color: #FFF;">ИТОГИ ГОДА 2026</span>
+      <!-- Top Chrome: Brand, Mute Toggle & Close X -->
+      <div class="recap-story-topbar">
+        <button class="icon-btn recap-top-btn" id="recap-mute-btn" type="button" title="Включить или выключить звук">
+          <svg class="svg-icon" id="recap-mute-icon" viewBox="0 0 24 24" style="width: 18px; height: 18px; fill: currentColor;">
+            <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+          </svg>
+        </button>
+
+        <div class="recap-brand-lockup">
+          <img src="assets/oumusic.png" alt="ouMusic" style="width: 22px; height: 22px; border-radius: 6px;">
+          <span>ouMusic · Итоги 2026</span>
         </div>
-        <button class="icon-btn" id="recap-close-x-btn" style="width: 32px; height: 32px; background: rgba(255,255,255,0.12); border-radius: 50%;" title="Закрыть">
-          <svg class="svg-icon" style="width: 14px; height: 14px;"><use href="#icon-close"></use></svg>
+
+        <button class="icon-btn recap-top-btn" id="recap-close-x-btn" type="button" title="Закрыть">
+          <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-close"></use></svg>
         </button>
       </div>
 
-      <!-- Interactive Story Canvas / Slide Content -->
-      <div id="recap-story-content" style="min-height: 330px; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 8px 4px; position: relative; z-index: 2;">
-        <!-- Injected dynamic story card content -->
+      <!-- Interactive Stage (Tap left/right to navigate, hold to pause) -->
+      <div class="recap-story-stage" id="recap-story-stage">
+        <div id="recap-story-content" class="recap-story-content">
+          <!-- Injected dynamic story card content -->
+        </div>
       </div>
 
-      <!-- Navigation Actions & Share button -->
-      <div class="dialog-actions" style="justify-content: space-between; margin-top: 18px; position: relative; z-index: 2;">
-        <button class="btn btn-outlined" id="recap-prev-slide-btn" style="padding: 8px 16px;">
-          <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-chevron-left"></use></svg>
-          <span>Назад</span>
-        </button>
-        <button class="btn btn-tonal" id="recap-share-slide-btn" style="padding: 8px 14px; font-size: 0.82rem;">
-          <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-share"></use></svg>
-          <span>Поделиться</span>
-        </button>
-        <button class="btn btn-primary" id="recap-next-slide-btn" style="padding: 8px 16px;">
-          <span>Далее</span>
-          <svg class="svg-icon" style="width: 16px; height: 16px;"><use href="#icon-chevron-right"></use></svg>
-        </button>
-      </div>
-    </div>
-  </div>
+      <!-- Soundtrack Chorus Pill + Bottom Controls & Share CTA -->
+      <div class="recap-story-bottombar">
+        <div class="recap-now-playing-pill" id="recap-now-playing-pill" style="display: none;">
+          <span class="recap-eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="recap-now-playing-label">Припев трека...</span>
+        </div>
 
-      <div id="recap-story-content" style="min-height: 280px; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 12px 0;">
-        <!-- Injected story card content -->
-      </div>
-
-      <div class="dialog-actions" style="justify-content: space-between; margin-top: 16px;">
-        <button class="btn btn-outlined" id="recap-prev-slide-btn">Назад</button>
-        <button class="btn btn-primary" id="recap-next-slide-btn">Далее</button>
+        <div class="recap-controls-row">
+          <button class="recap-nav-circle-btn" id="recap-prev-slide-btn" type="button" title="Предыдущая история">
+            <svg class="svg-icon" style="width: 18px; height: 18px;"><use href="#icon-chevron-left"></use></svg>
+          </button>
+          <button class="recap-share-pill-btn" id="recap-share-slide-btn" type="button">
+            <svg class="svg-icon" style="width: 17px; height: 17px;"><use href="#icon-share"></use></svg>
+            <span>Поделиться итогами</span>
+          </button>
+          <button class="recap-nav-circle-btn" id="recap-next-slide-btn" type="button" title="Следующая история">
+            <svg class="svg-icon" style="width: 18px; height: 18px;"><use href="#icon-chevron-right"></use></svg>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -2361,6 +2431,10 @@
               <svg class="svg-icon"><use href="#icon-sleep"></use></svg>
               <span>Сон и релакс</span>
             </button>
+            <button class="chip wave-chip" data-val="nostalgia" type="button">
+              <svg class="svg-icon"><use href="#icon-time"></use></svg>
+              <span>Ностальгия</span>
+            </button>
           </div>
         </div>
 
@@ -2410,6 +2484,33 @@
             <button class="chip wave-chip" data-val="inst" type="button">
               <svg class="svg-icon"><use href="#icon-piano"></use></svg>
               <span>Без слов</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Category 4: Эпоха и годы -->
+        <div>
+          <div style="font-weight: 750; font-size: 0.88rem; color: rgba(255,255,255,0.7); text-transform: uppercase; margin-bottom: 8px;">Эпоха и годы выхода</div>
+          <div class="wave-chips-group" id="wave-era-chips" style="display: flex; flex-wrap: wrap; gap: 8px;">
+            <button class="chip active wave-chip" data-val="all" type="button">
+              <svg class="svg-icon"><use href="#icon-sparkles"></use></svg>
+              <span>Все годы</span>
+            </button>
+            <button class="chip wave-chip" data-val="2020s" type="button">
+              <svg class="svg-icon"><use href="#icon-bolt"></use></svg>
+              <span>2020-е</span>
+            </button>
+            <button class="chip wave-chip" data-val="2010s" type="button">
+              <svg class="svg-icon"><use href="#icon-time"></use></svg>
+              <span>2010-е</span>
+            </button>
+            <button class="chip wave-chip" data-val="2000s" type="button">
+              <svg class="svg-icon"><use href="#icon-time"></use></svg>
+              <span>2000-е</span>
+            </button>
+            <button class="chip wave-chip" data-val="1990s" type="button">
+              <svg class="svg-icon"><use href="#icon-time"></use></svg>
+              <span>1990-е</span>
             </button>
           </div>
         </div>
@@ -2764,8 +2865,8 @@
   <!-- Universal Standalone Script: runs on file://, http:// and https:// without CORS blocks -->
   <script src="js/vendor/qrcode.min.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
-  <script src="js/core/sync.js?v=2.7.53"></script>
-  <script src="tracks/catalog.js?v=2.7.53"></script>
-  <script src="js/app.standalone.js?v=2.7.53"></script>
+  <script src="js/core/sync.js?v=2.7.54"></script>
+  <script src="tracks/catalog.js?v=2.7.54"></script>
+  <script src="js/app.standalone.js?v=2.7.54"></script>
 </body>
 </html>

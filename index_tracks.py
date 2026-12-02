@@ -203,6 +203,13 @@ def index_tracks():
         # Existing entry if already in catalog
         existing_entry = catalog_map.get(track_id, {})
 
+        release_year = meta.get('releaseYear') or existing_entry.get('releaseYear')
+        if release_year is not None:
+            try:
+                release_year = int(release_year)
+            except Exception:
+                release_year = None
+
         entry = {
             "id": track_id,
             "filename": filename,
@@ -211,6 +218,7 @@ def index_tracks():
             "genres": entry_genres,
             "categories": categories,
             "duration": meta.get('duration', existing_entry.get('duration', 0)),
+            "releaseYear": release_year,
             "hasLyrics": meta.get('hasLyrics', True),
             "isExplicit": bool(is_explicit),
             "explicit": bool(is_explicit),
@@ -236,8 +244,24 @@ def index_tracks():
         catalog_map[track_id] = entry
 
     # 3. Ensure all tracks have valid CDN, cover and fallback URLs if a storageRepo is specified,
-    #    and strip heavy inline base64 thumbnails from remote entries (loaded directly via coverUrl)
+    #    strip heavy inline base64 thumbnails from remote entries, and normalize releaseYear -> era/nostalgia tags
+    cur_year = datetime.now(timezone.utc).year
     for tid, entry in catalog_map.items():
+        yr = entry.get('releaseYear')
+        if yr is not None:
+            try:
+                yr = int(yr)
+                entry['releaseYear'] = yr
+            except Exception:
+                yr = None
+        cats = list(entry.get('categories') or [])
+        if yr:
+            era_tag = 'era:1990s' if yr < 2000 else ('era:2000s' if yr < 2010 else ('era:2010s' if yr < 2020 else 'era:2020s'))
+            if not any(c.startswith('era:') for c in cats):
+                cats.append(era_tag)
+            if yr <= cur_year - 5 and 'mood:nostalgia' not in cats:
+                cats.append('mood:nostalgia')
+        entry['categories'] = cats
         storage_repo = entry.get('storageRepo')
         filename = entry.get('filename')
         if storage_repo and filename:

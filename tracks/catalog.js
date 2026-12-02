@@ -13,7 +13,9 @@ window.__TRACKS_CATALOG__ = [
     "categories": [
       "lang:ru",
       "mood:energy",
-      "mood:melancholy"
+      "mood:melancholy",
+      "era:2020s",
+      "mood:nostalgia"
     ],
     "duration": 187,
     "hasLyrics": true,
@@ -27,7 +29,8 @@ window.__TRACKS_CATALOG__ = [
     "storageRepo": "oulan1/music-1",
     "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/semmmyq%2C_shinra_untitled.jpg",
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/semmmyq%2C%20shinra%20-%20untitled.oump3",
-    "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/semmmyq%2C%20shinra%20-%20untitled.oump3"
+    "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/semmmyq%2C%20shinra%20-%20untitled.oump3",
+    "releaseYear": 2021
   },
   {
     "id": "sqwore_barry_dylan",
@@ -42,7 +45,8 @@ window.__TRACKS_CATALOG__ = [
     "categories": [
       "lang:ru",
       "mood:melancholy",
-      "mood:rest"
+      "mood:rest",
+      "era:2020s"
     ],
     "duration": 92,
     "hasLyrics": true,
@@ -56,7 +60,8 @@ window.__TRACKS_CATALOG__ = [
     "storageRepo": "oulan1/music-1",
     "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/sqwore_barry_dylan.jpg",
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/Sqwore%20-%20Barry%20Dylan.oump3",
-    "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/Sqwore%20-%20Barry%20Dylan.oump3"
+    "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/Sqwore%20-%20Barry%20Dylan.oump3",
+    "releaseYear": 2025
   },
   {
     "id": "velial_squad,_shtrihcod_ночной_дозор",
@@ -72,7 +77,8 @@ window.__TRACKS_CATALOG__ = [
       "lang:ru",
       "mood:energy",
       "mood:work",
-      "mood:road"
+      "mood:road",
+      "era:2020s"
     ],
     "duration": 169,
     "hasLyrics": true,
@@ -86,7 +92,8 @@ window.__TRACKS_CATALOG__ = [
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/VELIAL%20SQUAD%2C%20SHTRIHCOD%20-%20%D0%9D%D0%9E%D0%A7%D0%9D%D0%9E%D0%99%20%D0%94%D0%9E%D0%97%D0%9E%D0%A0.oump3",
     "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/VELIAL%20SQUAD%2C%20SHTRIHCOD%20-%20%D0%9D%D0%9E%D0%A7%D0%9D%D0%9E%D0%99%20%D0%94%D0%9E%D0%97%D0%9E%D0%A0.oump3",
     "size": 13790953,
-    "updatedAt": "2026-11-19T18:35:13.283012+00:00"
+    "updatedAt": "2026-11-19T18:35:13.283012+00:00",
+    "releaseYear": 2025
   },
   {
     "id": "villian,_madk1d_династия",
@@ -103,7 +110,8 @@ window.__TRACKS_CATALOG__ = [
       "mood:energy",
       "mood:melancholy",
       "mood:workout",
-      "mood:road"
+      "mood:road",
+      "era:2020s"
     ],
     "duration": 150,
     "hasLyrics": true,
@@ -117,7 +125,8 @@ window.__TRACKS_CATALOG__ = [
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/VILLIAN%2C%20madk1d%20-%20%D0%94%D0%98%D0%9D%D0%90%D0%A1%D0%A2%D0%98%D0%AF.oump3",
     "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/VILLIAN%2C%20madk1d%20-%20%D0%94%D0%98%D0%9D%D0%90%D0%A1%D0%A2%D0%98%D0%AF.oump3",
     "size": 10070501,
-    "updatedAt": "2026-11-19T15:32:38.565970+00:00"
+    "updatedAt": "2026-11-19T15:32:38.565970+00:00",
+    "releaseYear": 2026
   },
   {
     "id": "космонавтов_нет_баночка_с_окурками",
@@ -134,7 +143,9 @@ window.__TRACKS_CATALOG__ = [
       "mood:melancholy",
       "mood:sad",
       "mood:rest",
-      "mood:sleep"
+      "mood:sleep",
+      "era:2020s",
+      "mood:nostalgia"
     ],
     "duration": 163,
     "hasLyrics": true,
@@ -148,6 +159,7 @@ window.__TRACKS_CATALOG__ = [
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/%D0%9A%D0%9E%D0%A1%D0%9C%D0%9E%D0%9D%D0%90%D0%92%D0%A2%D0%9E%D0%92%20%D0%9D%D0%95%D0%A2%20-%20%D0%B1%D0%B0%D0%BD%D0%BE%D1%87%D0%BA%D0%B0%20%D1%81%20%D0%BE%D0%BA%D1%83%D1%80%D0%BA%D0%B0%D0%BC%D0%B8.oump3",
     "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/%D0%9A%D0%9E%D0%A1%D0%9C%D0%9E%D0%9D%D0%90%D0%92%D0%A2%D0%9E%D0%92%20%D0%9D%D0%95%D0%A2%20-%20%D0%B1%D0%B0%D0%BD%D0%BE%D1%87%D0%BA%D0%B0%20%D1%81%20%D0%BE%D0%BA%D1%83%D1%80%D0%BA%D0%B0%D0%BC%D0%B8.oump3",
     "size": 13058324,
-    "updatedAt": "2026-11-28T09:29:02.631244+00:00"
+    "updatedAt": "2026-11-28T09:29:02.631244+00:00",
+    "releaseYear": 2020
   }
 ];

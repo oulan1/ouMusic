@@ -13,6 +13,15 @@
   window.SVG_PLAYLIST_COVER = SVG_PLAYLIST_COVER;
   window.SVG_ARTIST_AVATAR = SVG_ARTIST_AVATAR;
 
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   /* ==========================================================================
      OUMUSIC RPC BRIDGE (Discord Rich Presence & PreMiD Integration)
      ========================================================================== */
@@ -2801,24 +2810,48 @@
           ctx.drawImage(img, 0, 0, 48, 48);
           const data = ctx.getImageData(0, 0, 48, 48).data;
 
-          let bestColor = null;
-          let maxScore = -1;
-
-          for (let i = 0; i < data.length; i += 16) {
-            const r = data[i], g = data[i + 1], b = data[i + 2];
+          // Quantized histogram clustering to pick true dominant cover color
+          const buckets = new Map();
+          for (let i = 0; i < data.length; i += 8) {
+            const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+            if (a < 180) continue;
             const max = Math.max(r, g, b);
             const min = Math.min(r, g, b);
             const sat = max === 0 ? 0 : (max - min) / max;
             const lum = (max + min) / 510;
+            if (lum < 0.12 || lum > 0.88 || sat < 0.22) continue;
 
-            if (lum < 0.18 || lum > 0.85 || sat < 0.28) continue;
-            const score = sat * 1.6 + (1 - Math.abs(lum - 0.5));
-            if (score > maxScore) {
-              maxScore = score;
-              bestColor = '#' + [r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('');
+            const qr = Math.min(255, Math.round(r / 24) * 24);
+            const qg = Math.min(255, Math.round(g / 24) * 24);
+            const qb = Math.min(255, Math.round(b / 24) * 24);
+            const key = `${qr},${qg},${qb}`;
+            const pixelWeight = (sat * 2.2 + (1 - Math.abs(lum - 0.48)) * 0.9);
+            const cur = buckets.get(key) || { w: 0, rSum: 0, gSum: 0, bSum: 0, cnt: 0 };
+            cur.w += pixelWeight;
+            cur.rSum += r;
+            cur.gSum += g;
+            cur.bSum += b;
+            cur.cnt += 1;
+            buckets.set(key, cur);
+          }
+
+          let bestBucket = null;
+          let maxBucketWeight = -1;
+          for (const bucket of buckets.values()) {
+            if (bucket.w > maxBucketWeight) {
+              maxBucketWeight = bucket.w;
+              bestBucket = bucket;
             }
           }
-          resolve(bestColor || '#8B5CF6');
+
+          if (bestBucket && bestBucket.cnt > 0) {
+            const avgR = Math.round(bestBucket.rSum / bestBucket.cnt);
+            const avgG = Math.round(bestBucket.gSum / bestBucket.cnt);
+            const avgB = Math.round(bestBucket.bSum / bestBucket.cnt);
+            const hex = '#' + [avgR, avgG, avgB].map((x) => Math.max(0, Math.min(255, x)).toString(16).padStart(2, '0')).join('');
+            return resolve(hex);
+          }
+          resolve('#8B5CF6');
         } catch (e) {
           resolve('#8B5CF6');
         }
@@ -5022,9 +5055,12 @@
           if (accent.startsWith('#')) {
             let h = accent.replace('#', '');
             if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-            tr = parseInt(h.substring(0, 2), 16) || tr;
-            tg = parseInt(h.substring(2, 4), 16) || tg;
-            tb = parseInt(h.substring(4, 6), 16) || tb;
+            const pr = parseInt(h.substring(0, 2), 16);
+            const pg = parseInt(h.substring(2, 4), 16);
+            const pb = parseInt(h.substring(4, 6), 16);
+            if (!Number.isNaN(pr)) tr = pr;
+            if (!Number.isNaN(pg)) tg = pg;
+            if (!Number.isNaN(pb)) tb = pb;
           } else if (accent.startsWith('rgb')) {
             const m = accent.match(/\d+/g);
             if (m && m.length >= 3) {
@@ -5220,19 +5256,47 @@
     const skipBtn = document.getElementById('wave-skip-btn');
     const dislikeBtn = document.getElementById('wave-dislike-btn');
 
-    // Filter catalog tracks based on Wave Theme & Mood selections (Point 5)
-    window._waveThemeFilter = { mood: 'all', char: 'any', lang: 'all' };
+    // Filter catalog tracks based on Wave Theme, Mood, Language & Era selections
+    window._waveThemeFilter = { mood: 'all', char: 'any', lang: 'all', era: 'all' };
+
+    function getTrackReleaseYear(track) {
+      if (!track) return 0;
+      const direct = parseInt(track.releaseYear, 10);
+      if (!Number.isNaN(direct) && direct >= 1950 && direct <= 2099) return direct;
+      const cats = track.categories || [];
+      if (cats.includes('era:1990s')) return 1995;
+      if (cats.includes('era:2000s')) return 2005;
+      if (cats.includes('era:2010s')) return 2015;
+      if (cats.includes('era:2020s')) return 2023;
+      return 0;
+    }
+
+    function matchesWaveEra(track, era) {
+      if (!era || era === 'all') return true;
+      const cats = track.categories || [];
+      if (cats.includes(`era:${era}`)) return true;
+      const yr = getTrackReleaseYear(track);
+      if (!yr) return false;
+      if (era === '1990s') return yr < 2000;
+      if (era === '2000s') return yr >= 2000 && yr < 2010;
+      if (era === '2010s') return yr >= 2010 && yr < 2020;
+      if (era === '2020s') return yr >= 2020;
+      return false;
+    }
 
     function getFilteredWaveTracks() {
-      const theme = window._waveThemeFilter || { mood: 'all', char: 'any', lang: 'all' };
+      const theme = window._waveThemeFilter || { mood: 'all', char: 'any', lang: 'all', era: 'all' };
       let pool = navigator.onLine === false ? catalogTracks.filter(isTrackOfflineReady) : [...catalogTracks];
+      const curYear = new Date().getFullYear();
 
       // Filter by mood
       if (theme.mood && theme.mood !== 'all') {
         const moodMatches = pool.filter((t) => {
           const cats = t.categories || [];
           const genres = (t.genres || []).map((g) => g.toLowerCase());
+          const yr = getTrackReleaseYear(t);
           if (cats.includes(`mood:${theme.mood}`)) return true;
+          if (theme.mood === 'nostalgia' && ((yr && yr <= curYear - 5) || cats.includes('era:1990s') || cats.includes('era:2000s') || cats.includes('era:2010s'))) return true;
           if (theme.mood === 'sad' && (cats.includes('mood:sad') || cats.includes('mood:melancholy') || genres.includes('sad') || genres.includes('melancholy') || genres.includes('emo rap') || genres.includes('indie'))) return true;
           if (theme.mood === 'melancholy' && (cats.includes('mood:melancholy') || cats.includes('mood:sad') || genres.includes('melancholy') || genres.includes('sad') || genres.includes('emo rap'))) return true;
           if (theme.mood === 'energy' && (cats.includes('mood:energy') || cats.includes('mood:drive') || genres.includes('hyperpop') || genres.includes('phonk') || genres.includes('trap') || genres.includes('rock'))) return true;
@@ -5244,6 +5308,12 @@
           return false;
         });
         if (moodMatches.length > 0) pool = moodMatches;
+      }
+
+      // Filter by era / years
+      if (theme.era && theme.era !== 'all') {
+        const eraMatches = pool.filter((t) => matchesWaveEra(t, theme.era));
+        if (eraMatches.length > 0) pool = eraMatches;
       }
 
       // Filter by language
@@ -5382,10 +5452,11 @@
         if (e.target === waveThemeBackdrop) closeThemeModal();
       });
 
-      // Section chip selection
+      // Group chip selection (.wave-chips-group > .wave-chip)
       const modal = document.getElementById('wave-theme-modal');
-      modal?.querySelectorAll('.wave-theme-section').forEach((sec) => {
-        const chips = sec.querySelectorAll('.wave-theme-chip');
+      const waveThemeResetBtn = document.getElementById('wave-theme-reset-btn');
+      modal?.querySelectorAll('.wave-chips-group').forEach((grp) => {
+        const chips = grp.querySelectorAll('.wave-chip');
         chips.forEach((chip) => {
           chip.addEventListener('click', () => {
             chips.forEach((c) => c.classList.remove('active'));
@@ -5394,26 +5465,47 @@
         });
       });
 
-    waveThemeApplyBtn?.addEventListener('click', () => {
+      const updateWaveThemeButtonLabel = (labelText) => {
+        if (!waveThemeBtn) return;
+        const displayLabel = labelText || 'Выбор темы';
+        waveThemeBtn.innerHTML = `
+          <svg class="svg-icon" style="width: 18px; height: 18px; fill: currentColor;"><use href="#icon-sparkles"></use></svg>
+          <span id="wave-active-theme-label">${displayLabel}</span>
+          <svg class="svg-icon" style="width: 14px; height: 14px; opacity: 0.7;"><use href="#icon-chevron-down"></use></svg>
+        `;
+      };
+
+      waveThemeResetBtn?.addEventListener('click', () => {
+        modal?.querySelectorAll('.wave-chips-group').forEach((grp) => {
+          const chips = grp.querySelectorAll('.wave-chip');
+          chips.forEach((c, idx) => c.classList.toggle('active', idx === 0));
+        });
+        window._waveThemeFilter = { mood: 'all', char: 'any', lang: 'all', era: 'all' };
+        updateWaveThemeButtonLabel('Выбор темы');
+        closeThemeModal();
+        showToast('Настройки Моей Волны сброшены');
+      });
+
+      waveThemeApplyBtn?.addEventListener('click', () => {
         const activeMood = modal?.querySelector('#wave-mood-chips .wave-chip.active')?.getAttribute('data-val') || 'all';
         const activeChar = modal?.querySelector('#wave-char-chips .wave-chip.active')?.getAttribute('data-val') || 'any';
         const activeLang = modal?.querySelector('#wave-lang-chips .wave-chip.active')?.getAttribute('data-val') || 'all';
+        const activeEra = modal?.querySelector('#wave-era-chips .wave-chip.active')?.getAttribute('data-val') || 'all';
 
-        window._waveThemeFilter = { mood: activeMood, char: activeChar, lang: activeLang };
+        window._waveThemeFilter = { mood: activeMood, char: activeChar, lang: activeLang, era: activeEra };
         const activeMoodChip = modal?.querySelector('#wave-mood-chips .wave-chip.active');
+        const activeEraChip = modal?.querySelector('#wave-era-chips .wave-chip.active');
         const moodLabel = activeMoodChip ? (activeMoodChip.querySelector('span')?.textContent?.trim() || activeMoodChip.textContent.trim()) : '';
+        const eraLabel = activeEraChip ? (activeEraChip.querySelector('span')?.textContent?.trim() || activeEraChip.textContent.trim()) : '';
 
-        if (waveThemeBtn) {
-          const displayLabel = (activeMood !== 'all' && moodLabel) ? moodLabel : 'Выбор темы';
-          waveThemeBtn.innerHTML = `
-            <svg class="svg-icon" style="width: 18px; height: 18px; fill: currentColor;"><use href="#icon-sparkles"></use></svg>
-            <span id="wave-active-theme-label">${displayLabel}</span>
-            <svg class="svg-icon" style="width: 14px; height: 14px; opacity: 0.7;"><use href="#icon-chevron-down"></use></svg>
-          `;
-        }
+        const chosenParts = [];
+        if (activeMood !== 'all' && moodLabel) chosenParts.push(moodLabel);
+        if (activeEra !== 'all' && eraLabel) chosenParts.push(eraLabel);
+        const combinedLabel = chosenParts.join(' · ');
 
+        updateWaveThemeButtonLabel(combinedLabel || 'Выбор темы');
         closeThemeModal();
-        showToast(`Волна настроена: ${moodLabel || 'Все темы'}`);
+        showToast(`Волна настроена: ${combinedLabel || 'Все темы'}`);
 
         const filtered = getFilteredWaveTracks();
         if (filtered.length > 0) {
@@ -5544,7 +5636,13 @@
           else if (i > currentStudioStep) tab.classList.remove('completed');
         }
         if (container) {
-          container.style.display = i === currentStudioStep ? 'block' : 'none';
+          const isCur = i === currentStudioStep;
+          container.style.display = isCur ? 'block' : 'none';
+          if (isCur) {
+            container.classList.remove('subtab-panel-entering');
+            void container.offsetWidth;
+            container.classList.add('subtab-panel-entering');
+          }
         }
       }
 
@@ -8265,9 +8363,12 @@
 
       let hex = colorHex.replace('#', '');
       if (hex.length === 3) hex = hex.split('').map((c) => c + c).join('');
-      const r = parseInt(hex.substring(0, 2), 16) || 139;
-      const g = parseInt(hex.substring(2, 4), 16) || 92;
-      const b = parseInt(hex.substring(4, 6), 16) || 246;
+      const pr = parseInt(hex.substring(0, 2), 16);
+      const pg = parseInt(hex.substring(2, 4), 16);
+      const pb = parseInt(hex.substring(4, 6), 16);
+      const r = Number.isNaN(pr) ? 139 : pr;
+      const g = Number.isNaN(pg) ? 92 : pg;
+      const b = Number.isNaN(pb) ? 246 : pb;
 
       root.style.setProperty('--md-sys-color-primary-container', `rgba(${r}, ${g}, ${b}, 0.28)`);
       root.style.setProperty('--md-sys-color-on-primary-container', `rgba(${Math.min(255, r + 60)}, ${Math.min(255, g + 60)}, ${Math.min(255, b + 60)}, 1)`);
@@ -8851,21 +8952,19 @@
   }
 
   /* Artist Screen */
-  function renderArtistScreen(artistName) {
+  async function renderArtistScreen(artistName) {
     const clean = artistName.trim();
     document.getElementById('artist-name-title').textContent = clean;
     const isVer = isArtistVerified(clean);
     const verBadge = document.getElementById('artist-verified-badge');
     if (verBadge) verBadge.style.display = isVer ? 'inline-flex' : 'none';
 
-    // Initials & clean graphics without dummy logos
     const initials = clean.slice(0, 2).toUpperCase() || 'AR';
     const initialsEl = document.getElementById('artist-avatar-initials');
     if (initialsEl) initialsEl.textContent = initials;
 
     const bannerImg = document.getElementById('artist-banner-img');
     const avatarImg = document.getElementById('artist-avatar-img');
-
     const artistRecord = verifiedArtists.get(clean.toLowerCase());
 
     if (bannerImg) {
@@ -8890,15 +8989,98 @@
       }
     }
 
-    // Artist awards & showcase display (Point 13)
+    // Artist awards & showcase display
     const winsCont = document.getElementById('artist-month-wins-container');
     if (winsCont) {
       if (artistRecord && artistRecord.monthlyWins > 0) {
         const w = artistRecord.monthlyWins;
         const word = w === 1 ? 'раз' : (w >= 2 && w <= 4 ? 'раза' : 'раз');
-        winsCont.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 9999px; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.4); font-size: 0.82rem; font-weight: 750; color: #FBBF24;">Победитель треков месяца: ${w} ${word}</span>`;
+        winsCont.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 9999px; background: rgba(245, 158, 11, 0.2); border: 1px solid rgba(251, 191, 36, 0.42); font-size: 0.8rem; font-weight: 750; color: #FDE68A;">Победитель треков месяца: ${w} ${word}</span>`;
       } else {
-        winsCont.innerHTML = `<span style="font-size: 0.8rem; color: rgba(255, 255, 255, 0.65);">Дебютный артист медиатеки ouMusic</span>`;
+        winsCont.innerHTML = `<span style="font-size: 0.82rem; color: rgba(255, 255, 255, 0.7);">Артист каталога ouMusic</span>`;
+      }
+    }
+
+    const artistTracks = getVisibleCatalogTracks().filter((t) => {
+      return (t.artist || '').toLowerCase().includes(clean.toLowerCase());
+    });
+
+    // Monthly listens counter inside vertical banner bottom blur
+    const listensEl = document.getElementById('artist-monthly-listens');
+    let monthlyListens = 0;
+    try {
+      if (typeof getHistory === 'function') {
+        const hist = await getHistory(5000);
+        const monthCutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        const artistTrackIds = new Set(artistTracks.map((t) => t.id));
+        hist.forEach((h) => {
+          const ts = h.playedAt ? new Date(h.playedAt).getTime() : 0;
+          if (ts >= monthCutoff && (artistTrackIds.has(h.trackId) || (h.artist || '').toLowerCase().includes(clean.toLowerCase()))) {
+            monthlyListens += 1;
+          }
+        });
+      }
+    } catch (e) {}
+
+    if (listensEl) {
+      const mod10 = monthlyListens % 10;
+      const mod100 = monthlyListens % 100;
+      const word = (mod10 === 1 && mod100 !== 11)
+        ? 'прослушивание'
+        : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 'прослушивания' : 'прослушиваний');
+      listensEl.textContent = `${monthlyListens} ${word} за месяц`;
+    }
+
+    const counter = document.getElementById('artist-tracks-counter');
+    if (counter) {
+      const tCount = artistTracks.length;
+      const mod10 = tCount % 10;
+      const mod100 = tCount % 100;
+      const tWord = (mod10 === 1 && mod100 !== 11)
+        ? 'трек'
+        : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 'трека' : 'треков');
+      counter.textContent = `${tCount} ${tWord} на платформе`;
+    }
+
+    // New Releases (tracks released/updated in the last 30 days, max 12 in 3-row swipe grid)
+    const newRelSection = document.getElementById('artist-new-releases-section');
+    const newRelStrip = document.getElementById('artist-new-releases-strip');
+    const newRelCountEl = document.getElementById('artist-new-releases-count');
+    if (newRelSection && newRelStrip) {
+      const monthMs = 30 * 24 * 60 * 60 * 1000;
+      const nowMs = Date.now();
+      const recentTracks = artistTracks
+        .filter((t) => {
+          const ts = t.updatedAt ? Date.parse(t.updatedAt) : NaN;
+          return !Number.isNaN(ts) && (nowMs - ts) <= monthMs;
+        })
+        .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+        .slice(0, 12);
+
+      newRelStrip.innerHTML = '';
+      if (recentTracks.length > 0) {
+        newRelSection.style.display = 'block';
+        if (newRelCountEl) newRelCountEl.textContent = `${recentTracks.length} за 30 дней`;
+        recentTracks.forEach((tr) => {
+          const item = document.createElement('div');
+          item.className = 'artist-new-release-item';
+          const cov = tr.coverUrl || tr.thumbBase64 || 'assets/oumusic.png';
+          const yrBadge = tr.releaseYear ? ` · ${tr.releaseYear}` : '';
+          item.innerHTML = `
+            <img class="artist-new-release-cover" src="${cov}" alt="" loading="lazy">
+            <div class="artist-new-release-meta">
+              <div class="artist-new-release-title">${escapeHtml(tr.title || 'Без названия')}</div>
+              <div class="artist-new-release-sub">${escapeHtml(tr.artist || clean)}${yrBadge}</div>
+            </div>
+          `;
+          item.addEventListener('click', () => {
+            playbackQueue = recentTracks;
+            playTrack(tr);
+          });
+          newRelStrip.appendChild(item);
+        });
+      } else {
+        newRelSection.style.display = 'none';
       }
     }
 
@@ -8906,23 +9088,19 @@
     if (!list) return;
     list.innerHTML = '';
 
-    const artistTracks = getVisibleCatalogTracks().filter((t) => {
-      return (t.artist || '').toLowerCase().includes(clean.toLowerCase());
-    });
-
-    const counter = document.getElementById('artist-tracks-counter');
-    if (counter) counter.textContent = `${artistTracks.length} треков на платформе`;
-
     artistTracks.forEach((t) => {
       list.appendChild(createTrackRow(t, () => playTrack(t)));
     });
 
-    document.getElementById('artist-play-all-btn')?.addEventListener('click', () => {
-      if (artistTracks.length > 0) {
-        playbackQueue = artistTracks;
-        playTrack(artistTracks[0]);
-      }
-    });
+    const playAllBtn = document.getElementById('artist-play-all-btn');
+    if (playAllBtn) {
+      playAllBtn.onclick = () => {
+        if (artistTracks.length > 0) {
+          playbackQueue = artistTracks;
+          playTrack(artistTracks[0]);
+        }
+      };
+    }
 
     // Close fullscreen player, overlays and sheets, navigate to artist screen
     const fsPlayer = document.getElementById('fullscreen-player');
@@ -9298,16 +9476,22 @@
       if (importerReportContainer) importerReportContainer.style.display = 'none';
     });
 
-    // 5. Year Recap stories dialog
+    // 5. Year Recap Instagram-Style Stories & PNG Poster
     const recapDialog = document.getElementById('recap-stories-dialog');
     document.getElementById('open-year-recap-btn')?.addEventListener('click', () => {
-      recapDialog?.classList.add('active');
-      renderRecapSlide(0);
+      if (typeof window.openRecapStories === 'function') {
+        window.openRecapStories();
+      } else {
+        recapDialog?.classList.add('active');
+        renderRecapSlide(0);
+      }
     });
     recapDialog?.addEventListener('click', (e) => {
-      if (e.target === recapDialog) recapDialog.classList.remove('active');
+      if (e.target === recapDialog && typeof window.closeRecapStories === 'function') {
+        window.closeRecapStories();
+      }
     });
-    
+
   /* ==========================================================================
      YEAR RECAP GATE (DECEMBER 14 OR 'oulan' NICKNAME EXCEPTION)
      ========================================================================== */
@@ -9319,7 +9503,6 @@
     if (nick === 'oulan') return true;
 
     const now = new Date();
-    // Month is 0-indexed: 11 is December. Date must be 14 or later.
     return (now.getMonth() === 11 && now.getDate() >= 14);
   }
   window.isRecapAvailable = isRecapAvailable;
@@ -9342,42 +9525,38 @@
   }
   window.syncRecapVisibility = syncRecapVisibility;
 
-  let recapSlide = 0;
     document.getElementById('recap-close-x-btn')?.addEventListener('click', () => {
-      recapDialog?.classList.remove('active');
+      if (typeof window.closeRecapStories === 'function') window.closeRecapStories();
+      else recapDialog?.classList.remove('active');
     });
 
-    document.getElementById('recap-prev-slide-btn')?.addEventListener('click', () => {
-      if (recapSlide > 0) {
-        recapSlide--;
-        renderRecapSlide(recapSlide);
-      }
+    document.getElementById('recap-prev-slide-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof window.recapGoPrev === 'function') window.recapGoPrev();
     });
-    document.getElementById('recap-next-slide-btn')?.addEventListener('click', () => {
-      if (recapSlide < 4) {
-        recapSlide++;
-        renderRecapSlide(recapSlide);
-      } else {
-        recapDialog?.classList.remove('active');
-      }
+    document.getElementById('recap-next-slide-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof window.recapGoNext === 'function') window.recapGoNext();
     });
 
-    // Point 14: Recap 2026 Image Collage Generation & Sharing
-    document.getElementById('recap-share-slide-btn')?.addEventListener('click', async () => {
+    // Recap 2026 Image Collage Generation & Sharing (1080x1350)
+    document.getElementById('recap-share-slide-btn')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (typeof window.pauseRecapStoryAuto === 'function') window.pauseRecapStoryAuto(true);
       const data = await getFullRecapData();
-      showToast('Генерация изображения итогов года...');
+      showToast('Генерация открытки итогов года...');
 
       const canvas = document.createElement('canvas');
       canvas.width = 1080;
       canvas.height = 1350;
       const ctx = canvas.getContext('2d');
 
-      // 1. Background gradient
+      // 1. Rich Winter Night Gradient
       const bg = ctx.createLinearGradient(0, 0, 1080, 1350);
-      bg.addColorStop(0, '#0A0618');
-      bg.addColorStop(0.35, '#1B0B33');
-      bg.addColorStop(0.7, '#150826');
-      bg.addColorStop(1, '#090414');
+      bg.addColorStop(0, '#090617');
+      bg.addColorStop(0.32, '#1A0B36');
+      bg.addColorStop(0.68, '#130A2B');
+      bg.addColorStop(1, '#070412');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, 1080, 1350);
 
@@ -9391,223 +9570,274 @@
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fill();
       };
-      drawOrb(220, 260, 380, 'rgba(139, 92, 246, 0.35)');
-      drawOrb(880, 480, 420, 'rgba(236, 72, 153, 0.3)');
-      drawOrb(260, 1050, 450, 'rgba(245, 158, 11, 0.22)');
-      drawOrb(850, 1150, 380, 'rgba(16, 185, 129, 0.2)');
+      drawOrb(200, 230, 380, 'rgba(139, 92, 246, 0.34)');
+      drawOrb(880, 440, 420, 'rgba(236, 72, 153, 0.28)');
+      drawOrb(240, 1020, 420, 'rgba(14, 165, 233, 0.22)');
+      drawOrb(860, 1140, 360, 'rgba(16, 185, 129, 0.22)');
 
-      // Helper: Procedural Snowflake Sticker
-      const drawSnowflake = (x, y, radius, alpha = 0.7) => {
+      // Helper: Naturally rotated snowflake with crisp crystals
+      const drawSnowflake = (x, y, radius, alpha = 0.7, tiltRad = 0) => {
         ctx.save();
         ctx.translate(x, y);
+        ctx.rotate(tiltRad);
         ctx.strokeStyle = `rgba(224, 242, 254, ${alpha})`;
-        ctx.lineWidth = Math.max(1.5, radius * 0.08);
+        ctx.lineWidth = Math.max(1.5, radius * 0.085);
         ctx.lineCap = 'round';
         for (let i = 0; i < 6; i++) {
           ctx.beginPath();
           ctx.moveTo(0, 0);
           ctx.lineTo(0, -radius);
           ctx.stroke();
-          // Side spur 1
           ctx.beginPath();
-          ctx.moveTo(0, -radius * 0.55);
-          ctx.lineTo(-radius * 0.25, -radius * 0.75);
-          ctx.moveTo(0, -radius * 0.55);
-          ctx.lineTo(radius * 0.25, -radius * 0.75);
+          ctx.moveTo(0, -radius * 0.48);
+          ctx.lineTo(-radius * 0.24, -radius * 0.68);
+          ctx.moveTo(0, -radius * 0.48);
+          ctx.lineTo(radius * 0.24, -radius * 0.68);
           ctx.stroke();
-          // Side spur 2
           ctx.beginPath();
-          ctx.moveTo(0, -radius * 0.82);
-          ctx.lineTo(-radius * 0.18, -radius * 0.95);
-          ctx.moveTo(0, -radius * 0.82);
-          ctx.lineTo(radius * 0.18, -radius * 0.95);
+          ctx.moveTo(0, -radius * 0.78);
+          ctx.lineTo(-radius * 0.16, -radius * 0.92);
+          ctx.moveTo(0, -radius * 0.78);
+          ctx.lineTo(radius * 0.16, -radius * 0.92);
           ctx.stroke();
           ctx.rotate(Math.PI / 3);
         }
         ctx.restore();
       };
 
-      // Helper: Festive Christmas Tree Sticker
+      // Helper: Clean symmetrical tiered Christmas Tree Sticker with soft snow accents & lights
       const drawChristmasTreeSticker = (x, y, w, h) => {
         ctx.save();
         ctx.translate(x, y);
 
-        // Die-cut white sticker backing with soft shadow
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-        ctx.shadowBlur = 18;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 8;
+        // Soft backdrop glow behind tree
+        const treeGlow = ctx.createRadialGradient(0, 0, 8, 0, 0, Math.max(w, h) * 0.72);
+        treeGlow.addColorStop(0, 'rgba(16, 185, 129, 0.28)');
+        treeGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = treeGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(w, h) * 0.72, 0, Math.PI * 2);
+        ctx.fill();
 
-        const drawTreePath = (inset = 0) => {
+        // Neat wood trunk centered
+        ctx.fillStyle = '#92400E';
+        ctx.beginPath();
+        ctx.roundRect(-w * 0.095, h * 0.27, w * 0.19, h * 0.18, 5);
+        ctx.fill();
+
+        const drawSymmetricTier = (topY, bottomY, halfW, colTop, colBot) => {
+          const gr = ctx.createLinearGradient(0, topY, 0, bottomY);
+          gr.addColorStop(0, colTop);
+          gr.addColorStop(1, colBot);
+          ctx.fillStyle = gr;
           ctx.beginPath();
-          const topX = 0;
-          const topY = -h * 0.42 + inset;
-          ctx.moveTo(topX, topY);
-          ctx.lineTo(w * 0.28 + inset, -h * 0.18);
-          ctx.lineTo(w * 0.18, -h * 0.18);
-          ctx.lineTo(w * 0.38 + inset, h * 0.08);
-          ctx.lineTo(w * 0.25, h * 0.08);
-          ctx.lineTo(w * 0.5 + inset, h * 0.32);
-          ctx.lineTo(w * 0.12, h * 0.32);
-          ctx.lineTo(w * 0.12, h * 0.45 + inset);
-          ctx.lineTo(-w * 0.12, h * 0.45 + inset);
-          ctx.lineTo(-w * 0.12, h * 0.32);
-          ctx.lineTo(-w * 0.5 - inset, h * 0.32);
-          ctx.lineTo(-w * 0.25, h * 0.08);
-          ctx.lineTo(-w * 0.38 - inset, h * 0.08);
-          ctx.lineTo(-w * 0.18, -h * 0.18);
-          ctx.lineTo(-w * 0.28 - inset, -h * 0.18);
+          ctx.moveTo(0, topY);
+          ctx.quadraticCurveTo(halfW * 0.56, (topY + bottomY) * 0.52, halfW, bottomY - 4);
+          ctx.quadraticCurveTo(halfW * 0.45, bottomY + 6, 0, bottomY + 3);
+          ctx.quadraticCurveTo(-halfW * 0.45, bottomY + 6, -halfW, bottomY - 4);
+          ctx.quadraticCurveTo(-halfW * 0.56, (topY + bottomY) * 0.52, 0, topY);
           ctx.closePath();
+          ctx.fill();
+
+          // Delicate snow dusting along bottom edge of tier
+          ctx.strokeStyle = 'rgba(240, 249, 255, 0.72)';
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-halfW * 0.88, bottomY - 2);
+          ctx.quadraticCurveTo(0, bottomY + 7, halfW * 0.88, bottomY - 2);
+          ctx.stroke();
         };
 
-        // White border
-        ctx.fillStyle = '#FFFFFF';
-        drawTreePath(6);
-        ctx.fill();
+        drawSymmetricTier(-h * 0.02, h * 0.30, w * 0.46, '#059669', '#064E3B');
+        drawSymmetricTier(-h * 0.22, h * 0.11, w * 0.36, '#10B981', '#047857');
+        drawSymmetricTier(-h * 0.40, -h * 0.08, w * 0.25, '#34D399', '#059669');
 
-        ctx.shadowColor = 'transparent';
-
-        // Trunk
-        ctx.fillStyle = '#78350F';
-        ctx.fillRect(-w * 0.1, h * 0.28, w * 0.2, h * 0.16);
-
-        // Tier 3
-        const g3 = ctx.createLinearGradient(0, h * 0.08, 0, h * 0.32);
-        g3.addColorStop(0, '#047857');
-        g3.addColorStop(1, '#065F46');
-        ctx.fillStyle = g3;
+        // Delicate warm garland arc across tiers
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.75)';
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(0, h * 0.04);
-        ctx.lineTo(w * 0.46, h * 0.32);
-        ctx.lineTo(-w * 0.46, h * 0.32);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(-w * 0.19, -h * 0.13);
+        ctx.quadraticCurveTo(0, -h * 0.07, w * 0.19, -h * 0.13);
+        ctx.moveTo(-w * 0.29, h * 0.05);
+        ctx.quadraticCurveTo(0, h * 0.12, w * 0.29, h * 0.05);
+        ctx.stroke();
 
-        // Tier 2
-        const g2 = ctx.createLinearGradient(0, -h * 0.18, 0, h * 0.08);
-        g2.addColorStop(0, '#059669');
-        g2.addColorStop(1, '#047857');
-        ctx.fillStyle = g2;
-        ctx.beginPath();
-        ctx.moveTo(0, -h * 0.2);
-        ctx.lineTo(w * 0.35, h * 0.08);
-        ctx.lineTo(-w * 0.35, h * 0.08);
-        ctx.closePath();
-        ctx.fill();
-
-        // Tier 1
-        const g1 = ctx.createLinearGradient(0, -h * 0.42, 0, -h * 0.18);
-        g1.addColorStop(0, '#10B981');
-        g1.addColorStop(1, '#059669');
-        ctx.fillStyle = g1;
-        ctx.beginPath();
-        ctx.moveTo(0, -h * 0.42);
-        ctx.lineTo(w * 0.25, -h * 0.18);
-        ctx.lineTo(-w * 0.25, -h * 0.18);
-        ctx.closePath();
-        ctx.fill();
-
-        // Baubles / Ornaments
+        // Symmetrical ornaments
         const baubles = [
-          { bx: -w * 0.22, by: h * 0.24, color: '#EF4444' },
-          { bx: w * 0.18, by: h * 0.22, color: '#38BDF8' },
-          { bx: 0, by: h * 0.18, color: '#F59E0B' },
-          { bx: -w * 0.14, by: 0, color: '#EC4899' },
-          { bx: w * 0.12, by: -0.02 * h, color: '#FBBF24' },
-          { bx: -0.02 * w, by: -h * 0.24, color: '#EF4444' }
+          { bx: -w * 0.11, by: -h * 0.19, color: '#F43F5E' },
+          { bx: w * 0.11, by: -h * 0.19, color: '#38BDF8' },
+          { bx: 0, by: -h * 0.01, color: '#FBBF24' },
+          { bx: -w * 0.20, by: h * 0.04, color: '#F472B6' },
+          { bx: w * 0.20, by: h * 0.04, color: '#A78BFA' },
+          { bx: -w * 0.25, by: h * 0.22, color: '#38BDF8' },
+          { bx: w * 0.25, by: h * 0.22, color: '#F43F5E' },
+          { bx: 0, by: h * 0.20, color: '#FBBF24' }
         ];
-        baubles.forEach(b => {
+        baubles.forEach((b) => {
           ctx.beginPath();
-          ctx.arc(b.bx, b.by, w * 0.045, 0, Math.PI * 2);
+          ctx.arc(b.bx, b.by, w * 0.042, 0, Math.PI * 2);
           ctx.fillStyle = b.color;
           ctx.fill();
           ctx.beginPath();
-          ctx.arc(b.bx - w * 0.012, b.by - w * 0.012, w * 0.015, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+          ctx.arc(b.bx - w * 0.012, b.by - w * 0.012, w * 0.014, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
           ctx.fill();
         });
 
-        // Golden Star on top
+        // Radiant Golden Star centered at apex
         const starX = 0, starY = -h * 0.44, starR = w * 0.11;
-        ctx.fillStyle = '#FBBF24';
+        ctx.shadowColor = 'rgba(251, 191, 36, 0.8)';
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = '#FDE047';
         ctx.beginPath();
         for (let i = 0; i < 5; i++) {
           const a1 = (i * 4 * Math.PI) / 5 - Math.PI / 2;
           const a2 = a1 + (2 * Math.PI) / 10;
-          ctx.lineTo(starX + Math.cos(a1) * starR, starY + Math.sin(a1) * starR);
-          ctx.lineTo(starX + Math.cos(a2) * (starR * 0.45), starY + Math.sin(a2) * (starR * 0.45));
+          if (i === 0) ctx.moveTo(starX + Math.cos(a1) * starR, starY + Math.sin(a1) * starR);
+          else ctx.lineTo(starX + Math.cos(a1) * starR, starY + Math.sin(a1) * starR);
+          ctx.lineTo(starX + Math.cos(a2) * (starR * 0.44), starY + Math.sin(a2) * (starR * 0.44));
         }
         ctx.closePath();
         ctx.fill();
-
         ctx.restore();
       };
 
-      // Draw Glass Card helper
-      const drawGlassCard = (x, y, w, h, radius = 24) => {
+      // Helper: Soft snowdrift resting atop a glass card
+      const drawCardSnowdrift = (x, y, w, radius = 24, driftWidthPct = 0.52) => {
         ctx.save();
+        const span = w * driftWidthPct;
+        const capH = 15;
         ctx.beginPath();
-        ctx.roundRect(x, y, w, h, radius);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.055)';
+        ctx.moveTo(x + radius * 0.55, y + 3);
+        ctx.quadraticCurveTo(x + radius * 0.85, y - 5, x + span * 0.28, y - 4);
+        ctx.bezierCurveTo(x + span * 0.52, y - 8, x + span * 0.68, y + 6, x + span, y + 1);
+        ctx.bezierCurveTo(x + span * 0.72, y + capH, x + span * 0.42, y + capH - 4, x + span * 0.18, y + capH - 2);
+        ctx.quadraticCurveTo(x + 12, y + capH - 5, x + 6, y + radius * 0.6);
+        ctx.quadraticCurveTo(x + 8, y + 6, x + radius * 0.55, y + 3);
+        ctx.closePath();
+        const snowGrad = ctx.createLinearGradient(x, y - 6, x, y + capH);
+        snowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+        snowGrad.addColorStop(1, 'rgba(203, 213, 225, 0.75)');
+        ctx.fillStyle = snowGrad;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-        ctx.lineWidth = 1.5;
+        ctx.restore();
+      };
+
+      // Helper: Festive Gift Box Icon for footer
+      const drawGiftSticker = (cx, cy, s) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.shadowColor = 'rgba(236, 72, 153, 0.45)';
+        ctx.shadowBlur = 16;
+        // Box body
+        const boxGr = ctx.createLinearGradient(-s / 2, -s / 3, s / 2, s / 2);
+        boxGr.addColorStop(0, '#EC4899');
+        boxGr.addColorStop(1, '#BE185D');
+        ctx.fillStyle = boxGr;
+        ctx.beginPath();
+        ctx.roundRect(-s * 0.44, -s * 0.16, s * 0.88, s * 0.64, 8);
+        ctx.fill();
+        // Lid
+        ctx.fillStyle = '#F43F5E';
+        ctx.beginPath();
+        ctx.roundRect(-s * 0.5, -s * 0.34, s, s * 0.22, 6);
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        // Gold vertical + horizontal ribbon
+        ctx.fillStyle = '#FDE047';
+        ctx.fillRect(-s * 0.085, -s * 0.34, s * 0.17, s * 0.82);
+        ctx.fillRect(-s * 0.44, s * 0.08, s * 0.88, s * 0.12);
+        // Bow loops
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = Math.max(3, s * 0.09);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.ellipse(-s * 0.16, -s * 0.44, s * 0.15, s * 0.1, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(s * 0.16, -s * 0.44, s * 0.15, s * 0.1, 0.35, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       };
 
-      // Draw background decorative snowflakes
-      drawSnowflake(920, 130, 36, 0.55);
-      drawSnowflake(980, 220, 22, 0.4);
-      drawSnowflake(110, 180, 26, 0.35);
-      drawSnowflake(950, 720, 32, 0.45);
-      drawSnowflake(100, 940, 28, 0.4);
-      drawSnowflake(960, 1140, 34, 0.5);
+      // Draw Glass Card helper (with optional snowdrift)
+      const drawGlassCard = (x, y, w, h, radius = 24, driftSide = 0.48) => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, radius);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+        if (driftSide > 0) drawCardSnowdrift(x, y, w, radius, driftSide);
+      };
+
+      // Background tilted snowflakes (varied rotation angles)
+      drawSnowflake(920, 125, 34, 0.55, 0.32);
+      drawSnowflake(985, 215, 20, 0.42, -0.48);
+      drawSnowflake(700, 96, 24, 0.38, 0.58);
+      drawSnowflake(955, 680, 30, 0.45, -0.27);
+      drawSnowflake(95, 920, 26, 0.42, 0.44);
+      drawSnowflake(965, 1135, 32, 0.5, -0.62);
+      drawSnowflake(160, 1225, 22, 0.4, 0.24);
 
       // Header Branding
-      ctx.fillStyle = '#A78BFA';
-      ctx.font = '800 26px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('OUMUSIC • WRAPPED 2026', 80, 105);
+      ctx.fillStyle = '#C4B5FD';
+      ctx.font = '800 24px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('OUMUSIC • ИТОГИ ГОДА 2026', 80, 98);
 
       const userName = localStorage.getItem('oumusic_user_name') || 'Слушатель ouMusic';
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '900 52px -apple-system, BlinkMacSystemFont, sans-serif';
-      const greeting = `Итоги года • ${userName}`;
-      ctx.fillText(greeting.length > 25 ? greeting.slice(0, 24) + '…' : greeting, 80, 172);
+      ctx.font = '900 50px -apple-system, BlinkMacSystemFont, sans-serif';
+      const greeting = `Распаковка · ${userName}`;
+      ctx.fillText(greeting.length > 25 ? greeting.slice(0, 24) + '…' : greeting, 80, 162);
 
-      // Card 1: Listening Time (Full Width)
-      drawGlassCard(80, 215, 920, 190);
-      ctx.fillStyle = '#EC4899';
-      ctx.font = '800 22px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('ВРЕМЯ В МУЗЫКЕ', 120, 270);
+      // Card 1: Listening Time + Playful Comparison Fact + Snowy Christmas Tree
+      drawGlassCard(80, 208, 920, 200, 24, 0.44);
+      ctx.fillStyle = '#F472B6';
+      ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('ВРЕМЯ В МУЗЫКЕ', 118, 258);
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '900 76px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(data.timeFormatted || '0 минут', 120, 360);
+      ctx.font = '900 68px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(data.timeFormatted || '0 мин', 118, 336);
 
-      // Sticker: Christmas Tree on the right of Card 1
-      drawChristmasTreeSticker(910, 295, 120, 160);
+      // Dynamic fun comparison fact next to time
+      const factStr = data.timeFact || 'Начало большого музыкального пути';
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = '600 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      // Word-wrap fact into 2 lines beside the time/tree area
+      const factWords = factStr.split(' ');
+      let l1 = '', l2 = '';
+      factWords.forEach((w) => {
+        if ((l1 + ' ' + w).trim().length <= 44 && !l2) l1 = (l1 + ' ' + w).trim();
+        else l2 = (l2 + ' ' + w).trim();
+      });
+      ctx.fillText(l1, 118, 376);
+      if (l2) ctx.fillText(l2, 118, 400);
 
-      // Card 2: Top Track with Album Art Sticker
-      drawGlassCard(80, 430, 920, 240);
-      ctx.fillStyle = '#8B5CF6';
-      ctx.font = '800 22px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('ГЛАВНЫЙ ТРЕК ГОДА', 330, 485);
+      drawChristmasTreeSticker(905, 308, 116, 152);
+
+      // Card 2: Top Track with Tilted Cover Sticker
+      drawGlassCard(80, 428, 920, 224, 24, 0.36);
+      ctx.fillStyle = '#A78BFA';
+      ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('ГЛАВНЫЙ ТРЕК ГОДА', 316, 480);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 40px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '800 38px -apple-system, BlinkMacSystemFont, sans-serif';
       const topTitle = (data.topTrack && data.topTrack.title) || 'Нет данных';
-      ctx.fillText(topTitle.length > 24 ? topTitle.slice(0, 23) + '…' : topTitle, 330, 545);
+      ctx.fillText(topTitle.length > 25 ? topTitle.slice(0, 24) + '…' : topTitle, 316, 534);
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-      ctx.font = '600 28px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.font = '600 26px -apple-system, BlinkMacSystemFont, sans-serif';
       const topArt = (data.topTrack && data.topTrack.artist) || 'ouMusic';
-      ctx.fillText(topArt.length > 26 ? topArt.slice(0, 25) + '…' : topArt, 330, 595);
+      ctx.fillText(topArt.length > 28 ? topArt.slice(0, 27) + '…' : topArt, 316, 578);
 
-      ctx.fillStyle = 'rgba(139, 92, 246, 0.9)';
+      ctx.fillStyle = '#C4B5FD';
       ctx.font = '700 20px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(`Включали на повторе ${data.topTrackCount} раз`, 330, 638);
+      ctx.fillText(`На повторе: ${data.topTrackCount} раз${data.topTrack?.releaseYear ? ` · ${data.topTrack.releaseYear} г.` : ''}`, 316, 618);
 
-      // Draw Top Track Cover Art Sticker (Die-cut sticker with tilt)
       const coverImgSrc = data.topTrack?.coverUrl || data.topTrack?.thumbBase64 || 'assets/oumusic.png';
       let coverImg = new Image();
       coverImg.crossOrigin = 'anonymous';
@@ -9618,101 +9848,108 @@
       });
 
       ctx.save();
-      ctx.translate(205, 550);
-      ctx.rotate(-0.05);
+      ctx.translate(198, 540);
+      ctx.rotate(-0.045);
       ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
       ctx.shadowBlur = 22;
       ctx.shadowOffsetY = 10;
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.roundRect(-85, -85, 170, 170, 18);
+      ctx.roundRect(-80, -80, 160, 160, 18);
       ctx.fill();
       ctx.shadowColor = 'transparent';
-
       ctx.save();
       ctx.beginPath();
-      ctx.roundRect(-80, -80, 160, 160, 14);
+      ctx.roundRect(-75, -75, 150, 150, 14);
       ctx.clip();
       try {
-        ctx.drawImage(coverImg, -80, -80, 160, 160);
+        ctx.drawImage(coverImg, -75, -75, 150, 150);
       } catch (e) {
         ctx.fillStyle = '#2D1B69';
-        ctx.fillRect(-80, -80, 160, 160);
+        ctx.fillRect(-75, -75, 150, 150);
       }
       ctx.restore();
-
-      // Top track mini sticker badge
-      ctx.fillStyle = '#F59E0B';
+      ctx.fillStyle = '#FDE047';
       ctx.beginPath();
-      ctx.roundRect(15, 55, 75, 26, 6);
+      ctx.roundRect(12, 50, 74, 24, 6);
       ctx.fill();
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = '#090617';
       ctx.font = '900 12px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('TOP #1', 28, 73);
-
+      ctx.fillText('TOP #1', 26, 67);
       ctx.restore();
 
-      // Card 3: Top Artist
-      drawGlassCard(80, 695, 445, 220);
-      ctx.fillStyle = '#10B981';
-      ctx.font = '800 22px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('ЛЮБИМЫЙ АРТИСТ', 120, 755);
+      // Card 3 (Left): Top Artists (Top 1 + Runner-ups)
+      drawGlassCard(80, 674, 445, 224, 24, 0.55);
+      ctx.fillStyle = '#34D399';
+      ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('ТОП АРТИСТЫ ГОДА', 114, 722);
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 38px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.font = '900 34px -apple-system, BlinkMacSystemFont, sans-serif';
       const artistStr = data.topArtist || (data.topArtists && data.topArtists[0]?.name) || 'Артист';
-      ctx.fillText(artistStr.length > 17 ? artistStr.slice(0, 16) + '…' : artistStr, 120, 825);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-      ctx.font = '600 22px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('Кумир года в вашем плейлисте', 120, 875);
+      ctx.fillText(artistStr.length > 18 ? artistStr.slice(0, 17) + '…' : artistStr, 114, 774);
+      const topArtsList = (data.topArtists || []).slice(1, 3);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+      ctx.font = '600 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      topArtsList.forEach((a, idxA) => {
+        const lineA = `${idxA + 2}. ${a.name}`;
+        ctx.fillText(lineA.length > 26 ? lineA.slice(0, 25) + '…' : lineA, 114, 822 + idxA * 34);
+      });
 
-      // Card 4: Top 3 Genres (Showing all 3 genres simultaneously)
-      drawGlassCard(555, 695, 445, 220);
-      ctx.fillStyle = '#F59E0B';
-      ctx.font = '800 22px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('ТОП-3 ЖАНРА ГОДА', 595, 750);
-
-      const top3G = (data.topGenres && data.topGenres.length >= 3)
-        ? data.topGenres.slice(0, 3)
-        : [
-            { genre: data.topGenre || 'Phonk', percent: 50 },
-            { genre: 'Indie', percent: 30 },
-            { genre: 'Hyperpop', percent: 20 }
-          ];
-
-      const genreColors = ['#F59E0B', '#10B981', '#06B6D4'];
+      // Card 4 (Right): Top 3 Genres + Vibe
+      drawGlassCard(555, 674, 445, 224, 24, 0.5);
+      ctx.fillStyle = '#FBBF24';
+      ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('ТОП-3 ЖАНРА', 590, 722);
+      const top3G = (data.topGenres || []).slice(0, 3);
+      const genreColors = ['#FBBF24', '#34D399', '#38BDF8'];
       top3G.forEach((g, gi) => {
-        const rowY = 788 + gi * 38;
+        const rowY = 768 + gi * 42;
         ctx.fillStyle = genreColors[gi] || '#A78BFA';
         ctx.beginPath();
-        ctx.arc(605, rowY - 6, 6, 0, Math.PI * 2);
+        ctx.arc(600, rowY - 6, 6, 0, Math.PI * 2);
         ctx.fill();
-
         ctx.fillStyle = '#FFFFFF';
         ctx.font = '700 20px -apple-system, BlinkMacSystemFont, sans-serif';
         const gName = `${gi + 1}. ${g.genre}`;
-        ctx.fillText(gName.length > 16 ? gName.slice(0, 15) + '…' : gName, 622, rowY);
-
+        ctx.fillText(gName.length > 16 ? gName.slice(0, 15) + '…' : gName, 616, rowY);
         ctx.fillStyle = genreColors[gi] || '#A78BFA';
         ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText(`${g.percent}%`, 940, rowY);
+        ctx.fillText(`${g.percent}%`, 932, rowY);
       });
 
-      // Card 5: Total Tracks count
-      drawGlassCard(80, 940, 920, 185);
-      ctx.fillStyle = '#06B6D4';
-      ctx.font = '800 22px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('ПРОСЛУШАНО ТРЕКОВ', 120, 1000);
+      // Card 5 (Left): Tracks & Artists Counter
+      drawGlassCard(80, 920, 445, 198, 24, 0.45);
+      ctx.fillStyle = '#38BDF8';
+      ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('ПРОСЛУШАНО ТРЕКОВ', 114, 968);
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '900 64px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(`${data.totalTracksPlayed || data.totalTracks || 0} треков`, 120, 1080);
+      ctx.font = '900 54px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(`${data.totalTracksPlayed || data.totalTracks || 0}`, 114, 1040);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+      ctx.font = '600 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(`Исполнителей открыто: ${data.uniqueArtistsCount || data.topArtists?.length || 1}`, 114, 1084);
 
-      // Festive Snowflake decoration on bottom right of Card 5
-      drawSnowflake(910, 1030, 42, 0.65);
+      // Card 6 (Right): Musical Era & Aura
+      drawGlassCard(555, 920, 445, 198, 24, 0.52);
+      ctx.fillStyle = '#E879F9';
+      ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('МУЗЫКАЛЬНАЯ ЭПОХА', 590, 968);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 46px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(data.topEra || '2020-е', 590, 1036);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.font = '600 20px -apple-system, BlinkMacSystemFont, sans-serif';
+      const auraLabel = data.audioAura || 'Атмосферный драйв';
+      ctx.fillText(auraLabel.length > 26 ? auraLabel.slice(0, 25) + '…' : auraLabel, 590, 1084);
 
-      // Footer Branding
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.font = '600 22px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('ouMusic Engine M-Core • Создано в ouForge™ 2026', 80, 1260);
+      // Footer Gift Icon + Branding
+      drawGiftSticker(540, 1212, 66);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.font = '700 21px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('ouMusic Engine M-Core', 80, 1295);
+      const rightBrand = 'Создано в ouForge 2026';
+      const rightW = ctx.measureText(rightBrand).width;
+      ctx.fillText(rightBrand, 1000 - rightW, 1295);
 
       canvas.toBlob(async (blob) => {
         if (!blob) return;
@@ -9731,7 +9968,7 @@
         a.href = URL.createObjectURL(blob);
         a.download = 'ouMusic-Recap-2026.png';
         a.click();
-        showToast('Коллаж итогов года успешно сохранён!');
+        showToast('Открытка итогов года успешно сохранена!');
       }, 'image/png');
     });
 
@@ -9817,7 +10054,15 @@
     if (!tab) return;
     if (screenSettings) screenSettings.setAttribute('data-active-tab', tab);
     document.querySelectorAll('#screen-settings [data-settings-group]').forEach((el) => {
-      el.style.display = (el.getAttribute('data-settings-group') === tab) ? '' : 'none';
+      const isMatch = el.getAttribute('data-settings-group') === tab;
+      el.style.display = isMatch ? '' : 'none';
+      if (isMatch) {
+        el.classList.remove('settings-group-entering');
+        void el.offsetWidth;
+        el.classList.add('settings-group-entering');
+      } else {
+        el.classList.remove('settings-group-entering');
+      }
     });
   }
 
@@ -9890,9 +10135,44 @@
       const segDl = document.getElementById('storage-seg-downloaded');
       const segSt = document.getElementById('storage-seg-stream');
       const segSh = document.getElementById('storage-seg-shell');
-      if (segDl) segDl.style.width = `${((stats.downloadedBytes / total) * 100).toFixed(1)}%`;
-      if (segSt) segSt.style.width = `${((stats.streamCacheBytes / total) * 100).toFixed(1)}%`;
-      if (segSh) segSh.style.width = `${((stats.shellBytes / total) * 100).toFixed(1)}%`;
+      const barEl = document.getElementById('storage-usage-bar');
+
+      const pctDl = (stats.downloadedBytes / total) * 100;
+      const pctSt = (stats.streamCacheBytes / total) * 100;
+      const pctSh = (stats.shellBytes / total) * 100;
+
+      if (segDl) segDl.style.width = `${pctDl.toFixed(1)}%`;
+      if (segSt) segSt.style.width = `${pctSt.toFixed(1)}%`;
+      if (segSh) segSh.style.width = `${pctSh.toFixed(1)}%`;
+
+      if (barEl) {
+        const cDl = '#10B981';
+        const cSt = (getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-primary') || '#A855F7').trim();
+        const cSh = '#64748B';
+        const stops = [];
+        const p1 = pctDl;
+        const p2 = pctDl + pctSt;
+        const feather = 4;
+
+        if (pctDl > 0.5 && pctSt > 0.5 && pctSh > 0.5) {
+          stops.push(`${cDl} 0%`, `${cDl} ${Math.max(0, p1 - feather).toFixed(1)}%`);
+          stops.push(`${cSt} ${(p1 + feather).toFixed(1)}%`, `${cSt} ${Math.max(p1 + feather, p2 - feather).toFixed(1)}%`);
+          stops.push(`${cSh} ${Math.min(100, p2 + feather).toFixed(1)}%`, `${cSh} 100%`);
+        } else if (pctDl > 0.5 && pctSt > 0.5) {
+          stops.push(`${cDl} 0%`, `${cDl} ${Math.max(0, p1 - feather).toFixed(1)}%`, `${cSt} ${Math.min(100, p1 + feather).toFixed(1)}%`, `${cSt} 100%`);
+        } else if (pctSt > 0.5 && pctSh > 0.5) {
+          stops.push(`${cSt} 0%`, `${cSt} ${Math.max(0, p2 - feather).toFixed(1)}%`, `${cSh} ${Math.min(100, p2 + feather).toFixed(1)}%`, `${cSh} 100%`);
+        } else if (pctDl > 0.5 && pctSh > 0.5) {
+          stops.push(`${cDl} 0%`, `${cDl} ${Math.max(0, p1 - feather).toFixed(1)}%`, `${cSh} ${Math.min(100, p1 + feather).toFixed(1)}%`, `${cSh} 100%`);
+        } else if (pctDl > 0.5) {
+          stops.push(`${cDl} 0%`, `${cDl} 100%`);
+        } else if (pctSt > 0.5) {
+          stops.push(`${cSt} 0%`, `${cSt} 100%`);
+        } else {
+          stops.push(`${cSh} 0%`, `${cSh} 100%`);
+        }
+        barEl.style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+      }
     }
     window.refreshStorageManagementUI = refreshStorageManagementUI;
 
@@ -9968,8 +10248,44 @@
     });
   }
 
+  const RECAP_TOTAL_SLIDES = 8;
+  const RECAP_SLIDE_DURATION_MS = 6400;
   let recapSlide = 0;
   let cachedRecapData = null;
+  let recapTimerRaf = null;
+  let recapSlideStartTs = 0;
+  let recapElapsedBeforePause = 0;
+  let recapIsPaused = false;
+  let recapIsMuted = false;
+  let recapPreviewAudio = null;
+  let recapPreviewBlobUrl = null;
+  let recapCurrentAudioTrackId = null;
+  let recapFadeTimer = null;
+  let recapSessionActive = false;
+
+  function getRecapTimeFact(hours, mins) {
+    if (hours < 1) {
+      const pods = Math.max(1, Math.round(mins / 22));
+      return `Как прослушать ${pods} коротк${pods === 1 ? 'ий подкаст' : 'их подкаста'} на одном дыхании`;
+    }
+    if (hours < 5) {
+      const books = Math.max(1, Math.round(hours * 1.4));
+      return `Как прочитать ${books} небольш${books === 1 ? 'ую книгу' : (books < 5 ? 'ие книги' : 'их книг')} в тишине`;
+    }
+    if (hours < 18) {
+      const concerts = Math.max(2, Math.round(hours / 2.5));
+      return `Как побывать на ${concerts} живых концертах подряд`;
+    }
+    if (hours < 50) {
+      const flights = Math.max(2, Math.round(hours / 6));
+      return `Как совершить ${flights} долгих перелёта с любимым саундтреком`;
+    }
+    if (hours < 120) {
+      return `Как проехать на скором поезде через весь континент под музыку`;
+    }
+    const days = Math.max(5, Math.round(hours / 24));
+    return `Целый музыкальный сезон: ${days} суток чистого звучания нон-стоп`;
+  }
 
   async function getFullRecapData() {
     if (cachedRecapData) return cachedRecapData;
@@ -9980,14 +10296,15 @@
     const trackCounts = new Map();
     const artistCounts = new Map();
     const genreCounts = new Map();
+    const eraCounts = new Map();
+    const trackById = new Map(tracks.map((t) => [t.id, t]));
 
     history.forEach((h) => {
-      const dur = h.durationPlayed || 180;
+      const dur = h.durationPlayed || 120;
       totalSecs += dur;
       trackCounts.set(h.trackId, (trackCounts.get(h.trackId) || 0) + 1);
 
-      // Map plays strictly from played tracks without inflating unplayed catalog tracks
-      const t = tracks.find((tr) => tr.id === h.trackId);
+      const t = trackById.get(h.trackId);
       if (t) {
         const art = t.artist || 'Неизвестный артист';
         artistCounts.set(art, (artistCounts.get(art) || 0) + 1);
@@ -9995,33 +10312,47 @@
         gens.forEach((g) => {
           if (g) genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
         });
+        const yr = parseInt(t.releaseYear, 10);
+        let eraLabel = '2020-е';
+        if (!Number.isNaN(yr) && yr > 1950) {
+          if (yr < 2000) eraLabel = '1990-е';
+          else if (yr < 2010) eraLabel = '2000-е';
+          else if (yr < 2020) eraLabel = '2010-е';
+          else eraLabel = '2020-е';
+        }
+        eraCounts.set(eraLabel, (eraCounts.get(eraLabel) || 0) + 1);
       }
     });
 
-    // Check cloud-synced cumulative total seconds
     const extraSecs = parseInt(localStorage.getItem('oumusic_total_seconds') || '0', 10);
-    if (!isNaN(extraSecs) && extraSecs > totalSecs) {
+    if (!Number.isNaN(extraSecs) && extraSecs > totalSecs) {
       totalSecs = extraSecs;
     }
 
-    let topTrack = null;
-    let topTrackCount = 0;
-    for (let [tid, count] of trackCounts.entries()) {
-      if (count > topTrackCount) {
-        topTrackCount = count;
-        topTrack = tracks.find((t) => t.id === tid) || { id: tid, title: 'Любимый трек', artist: 'ouMusic' };
+    const sortedTrackEntries = Array.from(trackCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const top5Tracks = sortedTrackEntries.slice(0, 5).map(([tid, cnt]) => {
+      const tr = trackById.get(tid) || { id: tid, title: 'Любимый трек', artist: 'ouMusic' };
+      return { ...tr, playCount: cnt };
+    });
+
+    if (top5Tracks.length < 5 && tracks.length > 0) {
+      const seenIds = new Set(top5Tracks.map((x) => x.id));
+      for (const tr of tracks) {
+        if (top5Tracks.length >= 5) break;
+        if (!seenIds.has(tr.id)) {
+          top5Tracks.push({ ...tr, playCount: 1 });
+          seenIds.add(tr.id);
+        }
       }
     }
-    if (!topTrack && tracks.length > 0) {
-      topTrack = tracks[0];
-      topTrackCount = Math.max(1, history.length);
-    }
 
-    // Graceful fallback for brand-new accounts with no listening history yet
+    const topTrack = top5Tracks[0] || { title: 'ouMusic Stream', artist: 'M-Core Engine', duration: 160 };
+    const topTrackCount = Math.max(1, topTrack.playCount || sortedTrackEntries[0]?.[1] || 1);
+
     if (artistCounts.size === 0 && tracks.length > 0) {
-      tracks.slice(0, 3).forEach((t, i) => {
+      tracks.slice(0, 5).forEach((t, i) => {
         const art = t.artist || 'ouMusic';
-        artistCounts.set(art, 3 - i);
+        artistCounts.set(art, 5 - i);
         const gens = Array.isArray(t.genres) ? t.genres : [t.genre || 'Electronic'];
         gens.forEach((g) => {
           if (g) genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
@@ -10030,7 +10361,12 @@
     }
 
     const sortedArtists = Array.from(artistCounts.entries()).sort((a, b) => b[1] - a[1]);
-    const topArtists = sortedArtists.slice(0, 3).map(([name, count]) => ({ name, count }));
+    const topArtists = sortedArtists.slice(0, 5).map(([name, count]) => {
+      const rec = verifiedArtists.get(name.toLowerCase());
+      const artTrack = tracks.find((t) => (t.artist || '').toLowerCase().includes(name.toLowerCase()));
+      const avatar = (rec && (rec.avatar || rec.avatarUrl)) || artTrack?.coverUrl || artTrack?.thumbBase64 || '';
+      return { name, count, avatar };
+    });
 
     const sortedGenres = Array.from(genreCounts.entries()).sort((a, b) => b[1] - a[1]);
     const totalGenrePlays = sortedGenres.reduce((acc, cur) => acc + cur[1], 0) || 1;
@@ -10040,7 +10376,6 @@
       percent: Math.max(10, Math.round((c / totalGenrePlays) * 100))
     }));
 
-    // Ensure 3 distinct genres are always populated for top genres view
     if (topGenres.length === 0) {
       topGenres = [
         { genre: 'Phonk', percent: 50, count: 5 },
@@ -10049,171 +10384,545 @@
       ];
     } else if (topGenres.length === 1) {
       topGenres.push({ genre: 'Electronic', percent: 30, count: 1 });
-      topGenres.push({ genre: 'Ambient', percent: 15, count: 1 });
+      topGenres.push({ genre: 'Indie', percent: 15, count: 1 });
     } else if (topGenres.length === 2) {
       topGenres.push({ genre: 'Alternative', percent: 15, count: 1 });
     }
 
+    const sortedEras = Array.from(eraCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const topEra = sortedEras[0]?.[0] || '2020-е';
+    const favoriteYearTrack = top5Tracks.find((t) => t.releaseYear && t.releaseYear < new Date().getFullYear())
+      || top5Tracks.find((t) => t.releaseYear)
+      || topTrack;
+
     const hours = (totalSecs / 3600);
     const mins = Math.max(1, Math.round(totalSecs / 60));
     const timeFormatted = hours >= 1.0 ? `${hours.toFixed(1)} ч` : `${mins} мин`;
-
     const topArtistName = topArtists[0]?.name || topTrack?.artist || 'Любимый артист';
     const topGenreName = topGenres[0]?.genre || 'Electronic';
+
+    const auraMap = {
+      hyperpop: 'Энергия неона и скорости',
+      phonk: 'Ночной драйв и тёмный бас',
+      indie: 'Атмосферная лирика и мечты',
+      'emo rap': 'Искренняя меланхолия ночи',
+      'hip-hop': 'Чёткий ритм большого города',
+      electronic: 'Синтетический космос звука',
+      pop: 'Яркий свет и лёгкий ритм'
+    };
+    const auraKey = Object.keys(auraMap).find((k) => topGenreName.toLowerCase().includes(k));
+    const audioAura = auraKey ? auraMap[auraKey] : 'Атмосферный микс ритма и чувств';
 
     cachedRecapData = {
       totalHours: hours,
       totalMinutes: mins,
       timeFormatted,
+      timeFact: getRecapTimeFact(hours, mins),
       totalTracks: Math.max(history.length, tracks.length),
-      totalTracksPlayed: history.length,
-      topTrack: topTrack || { title: 'ouMusic Stream', artist: 'M-Core Engine' },
-      topTrackCount: Math.max(1, topTrackCount),
+      totalTracksPlayed: Math.max(history.length, tracks.length > 0 ? Math.min(history.length || 0, tracks.length) : 0),
+      uniqueArtistsCount: Math.max(1, artistCounts.size),
+      topTrack,
+      topTrackCount,
+      top5Tracks,
       topArtist: topArtistName,
-      topArtists: topArtists.length > 0 ? topArtists : [{ name: topArtistName, count: 1 }],
+      topArtists: topArtists.length > 0 ? topArtists : [{ name: topArtistName, count: 1, avatar: '' }],
       topGenre: topGenreName,
-      topGenres: topGenres
+      topGenres,
+      topEra,
+      favoriteYearTrack,
+      audioAura
     };
     window.cachedRecapData = cachedRecapData;
     return cachedRecapData;
   }
 
-  async function renderRecapSlide(idx) {
-    const content = document.getElementById('recap-story-content');
-    const fills = document.querySelectorAll('#recap-progress-bars .achievement-progress-fill');
-    if (!content) return;
+  function updateRecapMuteUI() {
+    const muteIcon = document.getElementById('recap-mute-icon');
+    const npPill = document.getElementById('recap-now-playing-pill');
+    if (muteIcon) {
+      muteIcon.innerHTML = recapIsMuted
+        ? '<path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>'
+        : '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>';
+    }
+    if (recapPreviewAudio) {
+      recapPreviewAudio.muted = recapIsMuted;
+    }
+    if (npPill && recapIsMuted) {
+      npPill.style.display = 'none';
+    }
+  }
 
-    fills.forEach((f, i) => {
-      f.style.width = i <= idx ? '100%' : '0%';
+  function stopRecapPreviewAudio(clearTrackId = true) {
+    if (recapFadeTimer) {
+      clearInterval(recapFadeTimer);
+      recapFadeTimer = null;
+    }
+    if (recapPreviewAudio) {
+      try {
+        recapPreviewAudio.pause();
+        recapPreviewAudio.src = '';
+      } catch (e) {}
+    }
+    if (recapPreviewBlobUrl) {
+      try { URL.revokeObjectURL(recapPreviewBlobUrl); } catch (e) {}
+      recapPreviewBlobUrl = null;
+    }
+    if (clearTrackId) recapCurrentAudioTrackId = null;
+    const npPill = document.getElementById('recap-now-playing-pill');
+    if (npPill) npPill.style.display = 'none';
+  }
+
+  async function syncRecapChorusTrack(slideIdx, data) {
+    if (!recapSessionActive || recapIsMuted) return;
+
+    // Pick chapter-appropriate track matching story category
+    const candidates = [
+      data.topTrack,
+      data.top5Tracks?.[1] || data.topTrack,
+      data.favoriteYearTrack || data.top5Tracks?.[2] || data.topTrack,
+      data.top5Tracks?.[0] || data.topTrack
+    ];
+    const chapter = Math.min(3, Math.floor(slideIdx / 2));
+    const chosen = candidates[chapter] || data.topTrack;
+    if (!chosen || !chosen.id) return;
+
+    const npPill = document.getElementById('recap-now-playing-pill');
+    const npLabel = document.getElementById('recap-now-playing-label');
+    if (recapCurrentAudioTrackId === chosen.id && recapPreviewAudio && recapPreviewAudio.src) {
+      if (recapPreviewAudio.paused && !recapIsPaused) {
+        try { await recapPreviewAudio.play(); } catch (e) {}
+      }
+      if (npPill && npLabel) {
+        npLabel.textContent = `${chosen.artist} — ${chosen.title}`;
+        npPill.style.display = 'inline-flex';
+      }
+      return;
+    }
+
+    recapCurrentAudioTrackId = chosen.id;
+    try {
+      const unpacked = await fetchAndUnpackTrack(chosen);
+      if (!recapSessionActive || recapCurrentAudioTrackId !== chosen.id || !unpacked || !unpacked.audioBlob) return;
+
+      const oldAudio = recapPreviewAudio;
+      const oldUrl = recapPreviewBlobUrl;
+      const newUrl = URL.createObjectURL(unpacked.audioBlob);
+      const nextAudio = new Audio(newUrl);
+      nextAudio.volume = 0;
+      nextAudio.muted = recapIsMuted;
+      nextAudio.loop = true;
+
+      // Crossfade old preview cleanly out
+      if (oldAudio) {
+        const startVol = oldAudio.volume || 0.5;
+        let step = 0;
+        const fadeOut = setInterval(() => {
+          step++;
+          oldAudio.volume = Math.max(0, startVol * (1 - step / 8));
+          if (step >= 8) {
+            clearInterval(fadeOut);
+            try { oldAudio.pause(); oldAudio.src = ''; } catch (e) {}
+            if (oldUrl) { try { URL.revokeObjectURL(oldUrl); } catch (e) {} }
+          }
+        }, 45);
+      }
+
+      recapPreviewAudio = nextAudio;
+      recapPreviewBlobUrl = newUrl;
+
+      const startAtChorus = async () => {
+        if (!recapSessionActive || recapPreviewAudio !== nextAudio) return;
+        const dur = Number.isFinite(nextAudio.duration) && nextAudio.duration > 20
+          ? nextAudio.duration
+          : (chosen.duration || 150);
+        // Jump straight to energetic chorus section (~36% of track)
+        const chorusSec = Math.max(12, Math.min(Math.max(15, dur - 22), Math.round(dur * 0.36)));
+        try { nextAudio.currentTime = chorusSec; } catch (e) {}
+        try {
+          if (!recapIsPaused) await nextAudio.play();
+        } catch (e) {}
+        if (recapFadeTimer) clearInterval(recapFadeTimer);
+        let upStep = 0;
+        recapFadeTimer = setInterval(() => {
+          upStep++;
+          if (!recapSessionActive || recapPreviewAudio !== nextAudio) {
+            clearInterval(recapFadeTimer);
+            return;
+          }
+          nextAudio.volume = Math.min(0.55, (upStep / 14) * 0.55);
+          if (upStep >= 14) clearInterval(recapFadeTimer);
+        }, 50);
+
+        if (npPill && npLabel && !recapIsMuted) {
+          npLabel.textContent = `${chosen.artist} — ${chosen.title}`;
+          npPill.style.display = 'inline-flex';
+        }
+      };
+
+      if (nextAudio.readyState >= 1) startAtChorus();
+      else nextAudio.addEventListener('loadedmetadata', startAtChorus, { once: true });
+    } catch (e) {}
+  }
+
+  function startRecapTimer(resetElapsed = true) {
+    if (recapTimerRaf) cancelAnimationFrame(recapTimerRaf);
+    if (resetElapsed) recapElapsedBeforePause = 0;
+    recapSlideStartTs = performance.now();
+
+    const tick = (now) => {
+      if (!recapSessionActive) return;
+      const elapsed = recapIsPaused
+        ? recapElapsedBeforePause
+        : recapElapsedBeforePause + (now - recapSlideStartTs);
+      const pct = Math.min(100, (elapsed / RECAP_SLIDE_DURATION_MS) * 100);
+      const fills = document.querySelectorAll('#recap-progress-bars .recap-prog-fill');
+      if (fills[recapSlide]) fills[recapSlide].style.width = `${pct.toFixed(2)}%`;
+
+      if (elapsed >= RECAP_SLIDE_DURATION_MS && !recapIsPaused) {
+        if (recapSlide < RECAP_TOTAL_SLIDES - 1) {
+          recapSlide += 1;
+          renderRecapSlide(recapSlide);
+        } else {
+          closeRecapStories();
+        }
+        return;
+      }
+      recapTimerRaf = requestAnimationFrame(tick);
+    };
+    recapTimerRaf = requestAnimationFrame(tick);
+  }
+
+  function pauseRecapStoryAuto(pause) {
+    if (!recapSessionActive) return;
+    if (pause && !recapIsPaused) {
+      recapElapsedBeforePause += performance.now() - recapSlideStartTs;
+      recapIsPaused = true;
+      if (recapPreviewAudio && !recapPreviewAudio.paused) {
+        try { recapPreviewAudio.pause(); } catch (e) {}
+      }
+    } else if (!pause && recapIsPaused) {
+      recapIsPaused = false;
+      recapSlideStartTs = performance.now();
+      if (recapPreviewAudio && !recapIsMuted && recapPreviewAudio.src) {
+        try { recapPreviewAudio.play(); } catch (e) {}
+      }
+      startRecapTimer(false);
+    }
+  }
+  window.pauseRecapStoryAuto = pauseRecapStoryAuto;
+
+  function openRecapStories() {
+    const dlg = document.getElementById('recap-stories-dialog');
+    if (!dlg) return;
+    cachedRecapData = null; // Refresh latest listens cleanly
+    if (engine.isPlaying) {
+      try { engine.softPause(); } catch (e) {}
+    }
+    recapSessionActive = true;
+    recapIsPaused = false;
+    recapSlide = 0;
+    dlg.style.display = 'flex';
+    dlg.classList.add('active');
+    updateRecapMuteUI();
+    renderRecapSlide(0);
+  }
+  window.openRecapStories = openRecapStories;
+
+  function closeRecapStories() {
+    recapSessionActive = false;
+    recapIsPaused = false;
+    if (recapTimerRaf) {
+      cancelAnimationFrame(recapTimerRaf);
+      recapTimerRaf = null;
+    }
+    stopRecapPreviewAudio(true);
+    const dlg = document.getElementById('recap-stories-dialog');
+    if (dlg) {
+      dlg.classList.remove('active');
+      dlg.style.display = 'none';
+    }
+  }
+  window.closeRecapStories = closeRecapStories;
+
+  window.recapGoPrev = function () {
+    if (recapSlide > 0) {
+      recapSlide -= 1;
+      renderRecapSlide(recapSlide);
+    } else {
+      renderRecapSlide(0);
+    }
+  };
+  window.recapGoNext = function () {
+    if (recapSlide < RECAP_TOTAL_SLIDES - 1) {
+      recapSlide += 1;
+      renderRecapSlide(recapSlide);
+    } else {
+      closeRecapStories();
+    }
+  };
+
+  // Wire mute button + Story tap left/right + hold-to-pause
+  (function initRecapStoryControls() {
+    document.getElementById('recap-mute-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      recapIsMuted = !recapIsMuted;
+      updateRecapMuteUI();
+      if (!recapIsMuted && recapSessionActive) {
+        getFullRecapData().then((d) => syncRecapChorusTrack(recapSlide, d));
+      }
     });
 
-    const data = await getFullRecapData();
+    const stage = document.getElementById('recap-story-stage');
+    if (stage) {
+      let downTs = 0;
+      let downX = 0;
+      let heldPaused = false;
+      let holdTimer = null;
 
-    if (idx === 0) {
-      // SLIDE 1: TOTAL TIME IN MUSIC
+      const onDown = (clientX) => {
+        downTs = Date.now();
+        downX = clientX;
+        heldPaused = false;
+        if (holdTimer) clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => {
+          heldPaused = true;
+          pauseRecapStoryAuto(true);
+        }, 180);
+      };
+      const onUp = (clientX) => {
+        if (holdTimer) clearTimeout(holdTimer);
+        if (heldPaused) {
+          pauseRecapStoryAuto(false);
+          heldPaused = false;
+          return;
+        }
+        const rect = stage.getBoundingClientRect();
+        const relX = (clientX - rect.left) / Math.max(1, rect.width);
+        if (relX < 0.32) window.recapGoPrev();
+        else window.recapGoNext();
+      };
+
+      stage.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button, a')) return;
+        onDown(e.clientX);
+      });
+      stage.addEventListener('mouseup', (e) => {
+        if (e.target.closest('button, a')) return;
+        onUp(e.clientX);
+      });
+      stage.addEventListener('touchstart', (e) => {
+        if (e.target.closest('button, a') || !e.touches?.[0]) return;
+        onDown(e.touches[0].clientX);
+      }, { passive: true });
+      stage.addEventListener('touchend', (e) => {
+        if (e.target.closest('button, a') || !e.changedTouches?.[0]) return;
+        onUp(e.changedTouches[0].clientX);
+      }, { passive: true });
+    }
+  })();
+
+  function animateRecapCounter(el, targetVal, suffix = '') {
+    if (!el) return;
+    const target = Math.max(0, Number(targetVal) || 0);
+    const start = performance.now();
+    const dur = 850;
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = `${Math.round(target * eased)}${suffix}`;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  async function renderRecapSlide(idx) {
+    recapSlide = Math.max(0, Math.min(RECAP_TOTAL_SLIDES - 1, idx));
+    const content = document.getElementById('recap-story-content');
+    const barsWrap = document.getElementById('recap-progress-bars');
+    const bgEl = document.getElementById('recap-story-bg');
+    const shapesEl = document.getElementById('recap-story-shapes');
+    if (!content) return;
+
+    if (barsWrap) {
+      if (barsWrap.children.length !== RECAP_TOTAL_SLIDES) {
+        barsWrap.innerHTML = Array.from({ length: RECAP_TOTAL_SLIDES }, () =>
+          `<div class="recap-prog-track"><div class="recap-prog-fill"></div></div>`
+        ).join('');
+      }
+      Array.from(barsWrap.querySelectorAll('.recap-prog-fill')).forEach((f, i) => {
+        if (i < recapSlide) f.style.width = '100%';
+        else f.style.width = '0%';
+      });
+    }
+
+    const palettes = [
+      'linear-gradient(155deg, #6D28D9 0%, #4C1D95 50%, #120826 100%)',
+      'linear-gradient(155deg, #BE185D 0%, #831843 52%, #19071A 100%)',
+      'linear-gradient(155deg, #4338CA 0%, #312E81 52%, #0B0D26 100%)',
+      'linear-gradient(155deg, #0F766E 0%, #115E59 52%, #051B1C 100%)',
+      'linear-gradient(155deg, #B45309 0%, #78350F 52%, #1A0E06 100%)',
+      'linear-gradient(155deg, #047857 0%, #064E3B 52%, #051A14 100%)',
+      'linear-gradient(155deg, #B91C1C 0%, #7F1D1D 52%, #1A060A 100%)',
+      'linear-gradient(155deg, #5B21B6 0%, #7E22CE 48%, #090616 100%)'
+    ];
+    if (bgEl) bgEl.style.background = palettes[recapSlide % palettes.length];
+    if (shapesEl) {
+      shapesEl.innerHTML = `
+        <svg viewBox="0 0 400 700" preserveAspectRatio="xMidYMid slice" style="width:100%;height:100%;">
+          <circle cx="${recapSlide % 2 === 0 ? 330 : 70}" cy="160" r="140" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="2"/>
+          <circle cx="${recapSlide % 2 === 0 ? 60 : 340}" cy="540" r="185" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
+        </svg>
+      `;
+    }
+
+    const data = await getFullRecapData();
+    const userName = localStorage.getItem('oumusic_user_name') || 'Друг';
+
+    if (recapSlide === 0) {
       content.innerHTML = `
-        <div class="recap-story-slide" style="text-align: center;">
-          <div style="font-size: 0.85rem; letter-spacing: 2px; color: #EC4899; font-weight: 800; text-transform: uppercase;">ТВОЕ ВРЕМЯ В МУЗЫКЕ</div>
-          <div style="font-size: 3.6rem; font-weight: 900; color: #FFF; margin: 16px 0; text-shadow: 0 0 35px rgba(236, 72, 153, 0.6); line-height: 1;">
-            ${data.timeFormatted}
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.05s;">ВАША РАСПАКОВКА 2026</div>
+          <div class="recap-hero-number recap-stagger" style="font-size: clamp(2.1rem, 7vw, 2.8rem); animation-delay:0.14s;">
+            ${escapeHtml(userName)},<br>вот твой год!
           </div>
-          <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(236,72,153,0.18); border: 1px solid rgba(236,72,153,0.4); padding: 6px 16px; border-radius: 20px; color: #F472B6; font-size: 0.85rem; font-weight: 700; margin-bottom: 16px;">
-            <svg class="svg-icon" style="width: 16px; height: 16px; fill: currentColor;"><use href="#icon-sparkles"></use></svg>
-            <span>Топ-3% слушателей 2026</span>
+          <div class="recap-fact-pill recap-stagger" style="animation-delay:0.26s;">
+            Музыка сопровождала вас ${data.totalTracksPlayed} раз через ${data.uniqueArtistsCount} исполнителей. Листай истории вперёд!
           </div>
-          <p style="font-size: 0.95rem; color: var(--md-sys-color-on-surface-variant); line-height: 1.6; max-width: 340px; margin: 0 auto;">
-            Вы провели в чистом звучании <strong>${data.totalMinutes} минут</strong>. За этот год наш плеер воспроизвел для вас <strong>${data.totalTracks} треков</strong>!
-          </p>
         </div>
       `;
-    } else if (idx === 1) {
-      // SLIDE 2: TOP TRACK
+    } else if (recapSlide === 1) {
+      content.innerHTML = `
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.05s;">ВРЕМЯ В МУЗЫКЕ</div>
+          <div class="recap-hero-number recap-stagger" id="recap-anim-mins" style="animation-delay:0.12s;">0 мин</div>
+          <div class="recap-stagger" style="font-size: 1.05rem; font-weight: 750; color: rgba(255,255,255,0.86); margin-top: 6px; animation-delay:0.2s;">
+            (${data.timeFormatted} чистого звука)
+          </div>
+          <div class="recap-fact-pill recap-stagger" style="animation-delay:0.3s;">
+            ${escapeHtml(data.timeFact)}
+          </div>
+        </div>
+      `;
+      animateRecapCounter(document.getElementById('recap-anim-mins'), data.totalMinutes, ' мин');
+    } else if (recapSlide === 2) {
       const cov = data.topTrack.coverUrl || data.topTrack.thumbBase64 || 'assets/oumusic.png';
       content.innerHTML = `
-        <div class="recap-story-slide" style="text-align: center;">
-          <div style="font-size: 0.85rem; letter-spacing: 2px; color: #8B5CF6; font-weight: 800; text-transform: uppercase;">ТВОЙ ГЛАВНЫЙ ТРЕК</div>
-          <div style="margin: 18px auto 14px auto; width: 140px; height: 140px; border-radius: 22px; overflow: hidden; box-shadow: 0 16px 40px rgba(0,0,0,0.8), 0 0 25px rgba(139,92,246,0.45); border: 2px solid rgba(255,255,255,0.2);">
-            <img src="${cov}" alt="Top Track" style="width: 100%; height: 100%; object-fit: cover; display: block;">
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.04s;">ТРЕК ГОДА №1</div>
+          <div class="recap-stagger" style="animation-delay:0.14s; margin: 12px auto 16px auto; width: 176px; height: 176px; border-radius: 24px; overflow: hidden; box-shadow: 0 22px 48px rgba(0,0,0,0.65); border: 2px solid rgba(255,255,255,0.28);">
+            <img src="${cov}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">
           </div>
-          <div style="font-size: 1.35rem; font-weight: 800; color: #FFF; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px;">
-            ${data.topTrack.title}
+          <div class="recap-sub-headline recap-stagger" style="animation-delay:0.24s;">${escapeHtml(data.topTrack.title || '')}</div>
+          <div class="recap-stagger" style="animation-delay:0.32s; font-size: 1rem; color: rgba(255,255,255,0.78); margin-top: 4px; font-weight: 600;">
+            ${escapeHtml(data.topTrack.artist || '')}
           </div>
-          <div style="font-size: 0.95rem; color: rgba(255,255,255,0.7); margin-top: 4px;">
-            ${data.topTrack.artist}
-          </div>
-          <div style="margin-top: 14px; display: inline-flex; align-items: center; gap: 6px; background: rgba(139,92,246,0.2); border: 1px solid rgba(139,92,246,0.35); padding: 6px 14px; border-radius: 20px; color: #C4B5FD; font-size: 0.85rem; font-weight: 700;">
-            <svg class="svg-icon" style="width: 15px; height: 15px; fill: currentColor;"><use href="#icon-repeat"></use></svg>
-            <span>Включали на повторе ${data.topTrackCount} раз</span>
+          <div class="recap-fact-pill recap-stagger" style="animation-delay:0.4s;">
+            Звучал на повторе ${data.topTrackCount} раз
           </div>
         </div>
       `;
-    } else if (idx === 2) {
-      // SLIDE 3: TOP ARTISTS PODIUM
-      const arts = data.topArtists;
+    } else if (recapSlide === 3) {
       content.innerHTML = `
-        <div class="recap-story-slide" style="text-align: center; width: 100%;">
-          <div style="font-size: 0.85rem; letter-spacing: 2px; color: #F59E0B; font-weight: 800; text-transform: uppercase;">ТОП ИСПОЛНИТЕЛИ ГОДА</div>
-          <div style="display: flex; justify-content: center; align-items: flex-end; gap: 14px; margin: 24px 0 16px 0;">
-            <!-- #2 Silver -->
-            <div style="flex: 1; max-width: 95px; display: flex; flex-direction: column; align-items: center;">
-              <div style="font-size: 0.75rem; font-weight: 800; color: #94A3B8; margin-bottom: 4px;">#2</div>
-              <div style="width: 52px; height: 52px; border-radius: 50%; background: #334155; border: 2px solid #94A3B8; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #FFF; font-size: 1.1rem; box-shadow: 0 8px 20px rgba(0,0,0,0.5);">
-                2
-              </div>
-              <div style="font-size: 0.8rem; font-weight: 700; color: #FFF; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px;">
-                ${arts[1]?.name || 'M-Core'}
-              </div>
-            </div>
-            <!-- #1 Gold Podium -->
-            <div style="flex: 1.2; max-width: 120px; display: flex; flex-direction: column; align-items: center;">
-              <div style="font-size: 0.85rem; font-weight: 900; color: #FBBF24; margin-bottom: 4px;">#1 КУМИР</div>
-              <div style="width: 72px; height: 72px; border-radius: 50%; background: #78350F; border: 3px solid #F59E0B; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #FFF; font-size: 1.6rem; box-shadow: 0 12px 30px rgba(245,158,11,0.45);">
-                1
-              </div>
-              <div style="font-size: 0.95rem; font-weight: 800; color: #FFF; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px;">
-                ${arts[0]?.name || 'oulan1'}
-              </div>
-            </div>
-            <!-- #3 Bronze -->
-            <div style="flex: 1; max-width: 95px; display: flex; flex-direction: column; align-items: center;">
-              <div style="font-size: 0.75rem; font-weight: 800; color: #D97706; margin-bottom: 4px;">#3</div>
-              <div style="width: 52px; height: 52px; border-radius: 50%; background: #451A03; border: 2px solid #D97706; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #FFF; font-size: 1.1rem; box-shadow: 0 8px 20px rgba(0,0,0,0.5);">
-                3
-              </div>
-              <div style="font-size: 0.8rem; font-weight: 700; color: #FFF; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px;">
-                ${arts[2]?.name || 'Artist'}
-              </div>
-            </div>
-          </div>
-          <div style="font-size: 0.85rem; color: var(--md-sys-color-outline); margin-top: 10px;">
-            Эти авторы звучали в ваших наушниках чаще всего!
-          </div>
-        </div>
-      `;
-    } else if (idx === 3) {
-      // SLIDE 4: SOUND AURA & GENRES
-      content.innerHTML = `
-        <div class="recap-story-slide" style="text-align: center; width: 100%;">
-          <div style="font-size: 0.85rem; letter-spacing: 2px; color: #10B981; font-weight: 800; text-transform: uppercase;">МУЗЫКАЛЬНАЯ АУРА</div>
-          <div style="font-size: 1.35rem; font-weight: 800; color: #FFF; margin: 16px 0 12px 0;">
-            Неоновый Драйв & Лирика
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 10px; max-width: 320px; margin: 16px auto 0 auto;">
-            ${data.topGenres.map(g => `
-              <div style="background: rgba(255,255,255,0.06); padding: 8px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.08);">
-                <div style="display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 700; margin-bottom: 6px;">
-                  <span style="color: #FFF;">${g.genre}</span>
-                  <span style="color: #34D399;">${g.percent}%</span>
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.04s;">ТОП-5 ЛЮБИМЫХ ТРЕКОВ</div>
+          <div style="margin-top: 8px; width: 100%;">
+            ${(data.top5Tracks || []).map((tr, i) => `
+              <div class="recap-list-card recap-stagger" style="animation-delay:${0.08 + i * 0.08}s;">
+                <span class="recap-rank-num">#${i + 1}</span>
+                <img class="recap-list-cover" src="${tr.coverUrl || tr.thumbBase64 || 'assets/oumusic.png'}" alt="">
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:800;font-size:0.9rem;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(tr.title || '')}</div>
+                  <div style="font-size:0.78rem;color:rgba(255,255,255,0.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(tr.artist || '')}</div>
                 </div>
-                <div style="width: 100%; height: 5px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden;">
-                  <div style="width: ${g.percent}%; height: 100%; background: linear-gradient(90deg, #10B981, #06B6D4); border-radius: 3px;"></div>
+                <span style="font-size:0.76rem;font-weight:800;color:#FDE047;flex-shrink:0;">${tr.playCount || 1}x</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    } else if (recapSlide === 4) {
+      const yTr = data.favoriteYearTrack || data.topTrack;
+      const yCov = yTr?.coverUrl || yTr?.thumbBase64 || 'assets/oumusic.png';
+      const yrText = yTr?.releaseYear ? `${yTr.releaseYear} г.` : data.topEra;
+      content.innerHTML = `
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.04s;">ЭПОХА И НАСТРОЕНИЕ</div>
+          <div class="recap-hero-number recap-stagger" style="animation-delay:0.12s;">${escapeHtml(data.topEra)}</div>
+          <div class="recap-list-card recap-stagger" style="animation-delay:0.24s; margin-top: 18px;">
+            <img class="recap-list-cover" src="${yCov}" alt="" style="width:54px;height:54px;">
+            <div style="flex:1;min-width:0;">
+              <div style="font-weight:800;font-size:0.94rem;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(yTr?.title || '')}</div>
+              <div style="font-size:0.8rem;color:rgba(255,255,255,0.75);">${escapeHtml(yTr?.artist || '')} · ${escapeHtml(yrText)}</div>
+            </div>
+          </div>
+          <div class="recap-fact-pill recap-stagger" style="animation-delay:0.34s;">
+            Звучание этой эпохи стало главным фоном вашего 2026 года
+          </div>
+        </div>
+      `;
+    } else if (recapSlide === 5) {
+      content.innerHTML = `
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.04s;">ВАШ ЖАНРОВЫЙ КОД</div>
+          <div class="recap-sub-headline recap-stagger" style="animation-delay:0.12s; margin-bottom: 18px;">
+            ${escapeHtml(data.audioAura)}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;max-width:330px;margin:0 auto;">
+            ${data.topGenres.map((g, gi) => `
+              <div class="recap-stagger" style="animation-delay:${0.18 + gi * 0.08}s; background:rgba(0,0,0,0.28); padding:10px 14px; border-radius:16px; border:1px solid rgba(255,255,255,0.14);">
+                <div style="display:flex;justify-content:space-between;font-size:0.9rem;font-weight:800;margin-bottom:6px;">
+                  <span>${gi + 1}. ${escapeHtml(g.genre)}</span>
+                  <span style="color:#FDE047;">${g.percent}%</span>
+                </div>
+                <div style="width:100%;height:6px;background:rgba(255,255,255,0.15);border-radius:4px;overflow:hidden;">
+                  <div style="width:${g.percent}%;height:100%;background:linear-gradient(90deg,#FDE047,#34D399);border-radius:4px;"></div>
                 </div>
               </div>
             `).join('')}
           </div>
         </div>
       `;
-    } else {
-      // SLIDE 5: WRAPPED SUMMARY POSTER
+    } else if (recapSlide === 6) {
+      const topA = data.topArtists?.[0] || { name: data.topArtist, count: 1, avatar: '' };
+      const topACov = topA.avatar || data.topTrack?.coverUrl || 'assets/oumusic.png';
       content.innerHTML = `
-        <div class="recap-story-slide" style="text-align: center; width: 100%;">
-          <div style="font-size: 0.82rem; letter-spacing: 2px; color: var(--md-sys-color-primary); font-weight: 800;">ИТОГИ ГОДА 2026</div>
-          <div style="margin: 14px auto; background: rgba(0,0,0,0.5); padding: 16px; border-radius: 20px; border: 1.5px solid rgba(139,92,246,0.4); box-shadow: 0 16px 36px rgba(0,0,0,0.7); max-width: 320px;">
-            <div style="font-size: 2.2rem; font-weight: 900; color: #FFF; line-height: 1;">${data.timeFormatted}</div>
-            <div style="font-size: 0.75rem; color: var(--md-sys-color-outline); margin-top: 4px; text-transform: uppercase;">Всего в музыке</div>
-            <div style="border-top: 1px solid rgba(255,255,255,0.1); margin: 12px 0;"></div>
-            <div style="text-align: left; font-size: 0.85rem; line-height: 1.6;">
-              <div>Топ-трек: <strong style="color: #FFF;">${data.topTrack.title}</strong></div>
-              <div>Артист года: <strong style="color: #FFF;">${data.topArtists[0]?.name || 'Artist'}</strong></div>
-              <div>Вайб: <strong style="color: #34D399;">${data.topGenres[0]?.genre || 'Electronic'}</strong></div>
-            </div>
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.04s;">ГЛАВНЫЙ АРТИСТ ГОДА</div>
+          <div class="recap-stagger" style="animation-delay:0.12s; margin:10px auto 12px auto; width:132px; height:132px; border-radius:50%; overflow:hidden; border:3px solid #FDE047; box-shadow:0 14px 36px rgba(0,0,0,0.55);">
+            <img src="${topACov}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">
           </div>
-          <div style="font-size: 0.8rem; color: var(--md-sys-color-outline);">
-            Спасибо, что выбираете ouMusic! Впереди еще больше музыки.
+          <div class="recap-sub-headline recap-stagger" style="animation-delay:0.2s;">${escapeHtml(topA.name)}</div>
+          <div style="margin-top: 14px;">
+            ${(data.topArtists || []).slice(1, 5).map((a, idxA) => `
+              <div class="recap-list-card recap-stagger" style="animation-delay:${0.26 + idxA * 0.06}s; padding: 7px 12px;">
+                <span class="recap-rank-num">#${idxA + 2}</span>
+                <span style="font-weight:750;font-size:0.88rem;color:#FFF;">${escapeHtml(a.name)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    } else {
+      content.innerHTML = `
+        <div class="recap-story-slide">
+          <div class="recap-kicker recap-stagger" style="animation-delay:0.04s;">ИТОГИ ГОДА 2026</div>
+          <div class="recap-hero-number recap-stagger" style="font-size: clamp(2rem, 6.8vw, 2.7rem); animation-delay:0.12s;">
+            ${data.timeFormatted} в музыке
+          </div>
+          <div class="recap-list-card recap-stagger" style="animation-delay:0.22s; margin-top: 18px; flex-direction: column; align-items: stretch; gap: 6px; padding: 14px 16px;">
+            <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Трек года: <strong style="color:#FFF;">${escapeHtml(data.topTrack?.title || '')}</strong></div>
+            <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Артист года: <strong style="color:#FFF;">${escapeHtml(data.topArtist || '')}</strong></div>
+            <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Эпоха: <strong style="color:#FDE047;">${escapeHtml(data.topEra)}</strong> · ${escapeHtml(data.topGenre)}</div>
+          </div>
+          <div class="recap-fact-pill recap-stagger" style="animation-delay:0.32s;">
+            Нажмите «Поделиться итогами» ниже, чтобы скачать праздничную открытку!
           </div>
         </div>
       `;
     }
+
+    startRecapTimer(true);
+    syncRecapChorusTrack(recapSlide, data);
   }
 
   window.renderQuoteCanvasPreview = renderQuoteCanvasPreview;
@@ -11192,7 +11901,42 @@
   function initWaveGesturesAndCenterFab() {
     const waveCont = document.getElementById('wave-visualizer-container');
     const centerFab = document.getElementById('wave-center-fab');
+    const dragHintEl = document.getElementById('wave-drag-action-hint');
     if (!waveCont) return;
+
+    const updateWaveDragFeedback = (rawDx, fluidOffset) => {
+      // Update top subtle action indicator proportional to drag distance
+      if (dragHintEl) {
+        const absDx = Math.abs(rawDx || 0);
+        if (absDx <= 10) {
+          dragHintEl.style.opacity = '0';
+          dragHintEl.style.transform = 'translateX(-50%) translateY(6px)';
+          dragHintEl.classList.remove('next', 'dislike');
+        } else {
+          const progress = Math.min(1, Math.max(0.08, (absDx - 10) / 70));
+          const isDislike = rawDx > 0;
+          dragHintEl.textContent = isDislike ? 'Не предлагать' : 'Следующий трек';
+          dragHintEl.classList.toggle('dislike', isDislike);
+          dragHintEl.classList.toggle('next', !isDislike);
+          dragHintEl.style.opacity = progress.toFixed(3);
+          dragHintEl.style.transform = `translateX(-50%) translateY(${((1 - progress) * 6).toFixed(1)}px)`;
+        }
+      }
+
+      // Smoothly move central Play button with drag while track is paused
+      if (centerFab) {
+        const isPaused = !waveCont.classList.contains('playing');
+        if (isPaused && Math.abs(fluidOffset || 0) > 1) {
+          const shiftX = Math.max(-44, Math.min(44, fluidOffset * 0.45));
+          const bumpScale = 1 + Math.min(0.08, Math.abs(fluidOffset) / 900);
+          centerFab.style.transition = 'none';
+          centerFab.style.transform = `translate3d(calc(-50% + ${shiftX.toFixed(1)}px), -50%, 0) scale(${bumpScale.toFixed(3)})`;
+        } else {
+          centerFab.style.transition = '';
+          centerFab.style.transform = '';
+        }
+      }
+    };
 
     // Bulletproof Debounced Toggle Play/Pause: checks actual audio playback state
     let lastWaveToggleTime = 0;
@@ -11250,6 +11994,7 @@
       if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) && !didHorizontalMove) {
         isVerticalScroll = true;
         window._waveFluidOffset = 0;
+        updateWaveDragFeedback(0, 0);
         waveCont.style.transform = 'none';
         return;
       }
@@ -11259,8 +12004,9 @@
       if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
         didHorizontalMove = true;
         currentX = touch.clientX;
-        // Central button remains in center; waves fluidly stretch and stream in swipe direction
+        // Waves fluidly stretch; paused center circle and top action label smoothly follow drag
         window._waveFluidOffset = Math.max(-95, Math.min(95, dx * 0.7));
+        updateWaveDragFeedback(dx, window._waveFluidOffset);
         waveCont.style.transform = 'none';
       }
     };
@@ -11269,6 +12015,7 @@
       if (!isDragging) return;
       isDragging = false;
       window._waveFluidOffset = 0;
+      updateWaveDragFeedback(0, 0);
       waveCont.style.transform = 'none';
 
       if (isVerticalScroll) return;
@@ -11312,6 +12059,7 @@
         mouseMoved = true;
         mouseCurrentX = e.clientX;
         window._waveFluidOffset = Math.max(-95, Math.min(95, dx * 0.7));
+        updateWaveDragFeedback(dx, window._waveFluidOffset);
         waveCont.style.transform = 'none';
       }
     });
@@ -11319,6 +12067,7 @@
       if (!isMouseDown) return;
       isMouseDown = false;
       window._waveFluidOffset = 0;
+      updateWaveDragFeedback(0, 0);
       waveCont.style.transform = 'none';
 
       if (!mouseMoved) {
