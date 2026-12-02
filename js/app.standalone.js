@@ -9493,7 +9493,7 @@
     });
 
   /* ==========================================================================
-     YEAR RECAP GATE (DECEMBER 14 OR 'oulan' NICKNAME EXCEPTION)
+     YEAR RECAP GATE (DECEMBER 1+ OR 'oulan' NICKNAME EXCEPTION)
      ========================================================================== */
   function isRecapAvailable() {
     let nick = '';
@@ -9503,7 +9503,7 @@
     if (nick === 'oulan') return true;
 
     const now = new Date();
-    return (now.getMonth() === 11 && now.getDate() >= 14);
+    return (now.getMonth() === 11 && now.getDate() >= 1);
   }
   window.isRecapAvailable = isRecapAvailable;
 
@@ -10413,6 +10413,56 @@
     const auraKey = Object.keys(auraMap).find((k) => topGenreName.toLowerCase().includes(k));
     const audioAura = auraKey ? auraMap[auraKey] : 'Атмосферный микс ритма и чувств';
 
+    // Deterministic category-matched tracks for Story chapters (Zero randomness)
+    const eraNumMatch = String(topEra || '').match(/(\d{4})/);
+    const eraDecadeStart = eraNumMatch ? parseInt(eraNumMatch[1], 10) : 2020;
+    const allSortedPool = [...top5Tracks];
+    tracks.forEach((tr) => {
+      if (!allSortedPool.some((x) => x.id === tr.id)) {
+        allSortedPool.push({ ...tr, playCount: trackCounts.get(tr.id) || 0 });
+      }
+    });
+
+    const matchesEra = (tr) => {
+      const cats = Array.isArray(tr?.categories) ? tr.categories : [];
+      if (eraDecadeStart === 1990 && (cats.includes('era:1990s') || (tr.releaseYear && tr.releaseYear < 2000))) return true;
+      if (eraDecadeStart === 2000 && (cats.includes('era:2000s') || (tr.releaseYear >= 2000 && tr.releaseYear < 2010))) return true;
+      if (eraDecadeStart === 2010 && (cats.includes('era:2010s') || (tr.releaseYear >= 2010 && tr.releaseYear < 2020))) return true;
+      if (eraDecadeStart === 2020 && (cats.includes('era:2020s') || (tr.releaseYear >= 2020))) return true;
+      return false;
+    };
+    const eraTrack =
+      allSortedPool.find((tr) => tr.id !== topTrack.id && matchesEra(tr))
+      || favoriteYearTrack
+      || allSortedPool.find((tr) => tr.id !== topTrack.id)
+      || topTrack;
+
+    const topGenreLower = topGenreName.toLowerCase();
+    const matchesGenre = (tr) => {
+      const gens = Array.isArray(tr?.genres) ? tr.genres : [tr?.genre || ''];
+      return gens.some((g) => String(g).toLowerCase().includes(topGenreLower) || topGenreLower.includes(String(g).toLowerCase()));
+    };
+    const genreTrack =
+      allSortedPool.find((tr) => tr.id !== topTrack.id && tr.id !== eraTrack.id && matchesGenre(tr))
+      || allSortedPool.find((tr) => tr.id !== topTrack.id && matchesGenre(tr))
+      || allSortedPool.find((tr) => matchesGenre(tr))
+      || top5Tracks[1]
+      || topTrack;
+
+    const topArtistLower = topArtistName.toLowerCase();
+    const matchesArtist = (tr) => (tr?.artist || '').toLowerCase().includes(topArtistLower);
+    const artistTrack =
+      allSortedPool.find((tr) => matchesArtist(tr) && tr.id !== eraTrack.id && tr.id !== genreTrack.id)
+      || allSortedPool.find((tr) => matchesArtist(tr))
+      || topTrack;
+
+    const chapterTracks = {
+      firstHalf: topTrack,
+      eraTrack,
+      genreTrack,
+      artistTrack
+    };
+
     cachedRecapData = {
       totalHours: hours,
       totalMinutes: mins,
@@ -10430,7 +10480,8 @@
       topGenres,
       topEra,
       favoriteYearTrack,
-      audioAura
+      audioAura,
+      chapterTracks
     };
     window.cachedRecapData = cachedRecapData;
     return cachedRecapData;
@@ -10475,15 +10526,20 @@
   async function syncRecapChorusTrack(slideIdx, data) {
     if (!recapSessionActive || recapIsMuted) return;
 
-    // Pick chapter-appropriate track matching story category
-    const candidates = [
-      data.topTrack,
-      data.top5Tracks?.[1] || data.topTrack,
-      data.favoriteYearTrack || data.top5Tracks?.[2] || data.topTrack,
-      data.top5Tracks?.[0] || data.topTrack
-    ];
-    const chapter = Math.min(3, Math.floor(slideIdx / 2));
-    const chosen = candidates[chapter] || data.topTrack;
+    // Deterministic track matching:
+    // First half (slides 0-3): #1 Top Track chorus continuously
+    // Slide 4 (Era): Era-matched track chorus
+    // Slide 5 (Genre & Aura): Top-genre track chorus
+    // Slides 6-7 (Top Artist & Outro): Top Artist signature track chorus
+    const ct = data.chapterTracks || {};
+    let chosen = ct.firstHalf || data.topTrack;
+    if (slideIdx === 4) {
+      chosen = ct.eraTrack || data.favoriteYearTrack || data.topTrack;
+    } else if (slideIdx === 5) {
+      chosen = ct.genreTrack || data.top5Tracks?.[1] || data.topTrack;
+    } else if (slideIdx >= 6) {
+      chosen = ct.artistTrack || data.topTrack;
+    }
     if (!chosen || !chosen.id) return;
 
     const npPill = document.getElementById('recap-now-playing-pill');

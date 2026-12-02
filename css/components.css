@@ -2095,30 +2095,35 @@ input[type="range"].eq-band {
   background: #64748B;
 }
 
-/* Artist Profile Redesigned Layout (Vertical 3:4 Banner + Blur + Circular 1:1 Avatar + New Releases + Awards) */
-.artist-hero-showcase {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  margin-bottom: 18px;
+/* Artist Profile Seamless Top Hero (Name + Listens + 1:1 Avatar inside Banner Bottom) */
+#screen-artist.screen {
+  padding-top: 0;
 }
 
-.artist-banner-vertical-box {
-  width: 100%;
-  max-width: 380px;
-  aspect-ratio: 3 / 4;
-  border-radius: 28px;
-  overflow: hidden;
+.artist-hero-top-banner {
+  margin: 0 -16px 14px -16px;
+  width: calc(100% + 32px);
+  min-height: clamp(350px, 50dvh, 470px);
   position: relative;
-  background: linear-gradient(155deg, color-mix(in srgb, var(--md-sys-color-primary, #8B5CF6) 36%, #14141D) 0%, #1F1233 52%, #0C0C12 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.62);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--md-sys-color-primary, #8B5CF6) 34%, #151420) 0%,
+    #1B112B 52%,
+    var(--md-sys-color-background, #0B0B10) 100%
+  );
 }
 
 .artist-banner-vertical-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center 22%;
   display: block;
 }
 
@@ -2127,23 +2132,30 @@ input[type="range"].eq-band {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 44%;
-  background: linear-gradient(to top, rgba(12, 12, 18, 0.96) 0%, rgba(12, 12, 18, 0.72) 55%, transparent 100%);
+  height: 62%;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(11, 11, 16, 0.56) 38%,
+    rgba(11, 11, 16, 0.88) 76%,
+    var(--md-sys-color-background, #0B0B10) 100%
+  );
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  mask-image: linear-gradient(to top, #000000 0%, #000000 58%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to top, #000000 0%, #000000 58%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000000 58%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000000 58%);
   pointer-events: none;
+  z-index: 1;
 }
 
 .artist-banner-overlay-meta {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 20px 20px 22px 20px;
-  text-align: center;
+  position: relative;
   z-index: 2;
+  padding: 56px 20px 18px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .artist-name-row {
@@ -2155,55 +2167,47 @@ input[type="range"].eq-band {
 }
 
 .artist-name-heading {
-  font-size: 1.75rem;
+  font-size: clamp(1.85rem, 5vw, 2.35rem);
   font-weight: 900;
   font-family: var(--font-family-ys), sans-serif;
   color: #FFFFFF;
   margin: 0;
-  line-height: 1.15;
-  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+  line-height: 1.12;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.65);
 }
 
 .artist-monthly-listens {
   margin-top: 6px;
-  font-size: 0.86rem;
+  font-size: 0.9rem;
   font-weight: 650;
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.82);
 }
 
-.artist-avatar-standalone-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.artist-avatar-inside-banner {
   margin-top: 14px;
-  gap: 6px;
+  display: flex;
+  justify-content: center;
 }
 
 .artist-avatar-circle {
-  width: 84px;
-  height: 84px;
+  width: 86px;
+  height: 86px;
   aspect-ratio: 1 / 1;
   border-radius: 50%;
   overflow: hidden;
-  border: 3px solid color-mix(in srgb, var(--md-sys-color-primary, #8B5CF6) 65%, rgba(255, 255, 255, 0.35));
+  border: 3px solid color-mix(in srgb, var(--md-sys-color-primary, #8B5CF6) 65%, rgba(255, 255, 255, 0.4));
   background: #1D1E28;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .artist-avatar-initials {
-  font-size: 1.85rem;
+  font-size: 1.9rem;
   font-weight: 850;
   color: #FFFFFF;
   font-family: var(--font-family-ys), sans-serif;
-}
-
-.artist-tracks-subcounter {
-  font-size: 0.78rem;
-  color: var(--md-sys-color-outline);
-  font-weight: 600;
 }
 
 .artist-actions-bar {
@@ -2373,9 +2377,10 @@ input[type="range"].eq-band {
 }
 
 @media (max-width: 600px) {
-  .artist-banner-vertical-box {
-    max-width: 100%;
-    border-radius: 24px;
+  .artist-hero-top-banner {
+    min-height: 360px;
+    aspect-ratio: 3 / 4;
+    max-height: 76dvh;
   }
   .artist-new-releases-strip {
     grid-auto-columns: calc(100vw - 56px);

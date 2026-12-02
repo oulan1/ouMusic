@@ -31,10 +31,10 @@
   <link rel="icon" type="image/png" href="assets/oumusic.png">
 
   <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=2.7.54">
-  <link rel="stylesheet" href="css/main.css?v=2.7.54">
-  <link rel="stylesheet" href="css/components.css?v=2.7.54">
-  <link rel="stylesheet" href="css/player.css?v=2.7.54">
+  <link rel="stylesheet" href="css/tokens.css?v=2.7.55">
+  <link rel="stylesheet" href="css/main.css?v=2.7.55">
+  <link rel="stylesheet" href="css/components.css?v=2.7.55">
+  <link rel="stylesheet" href="css/player.css?v=2.7.55">
 
   <!-- Local JSZip bundle for 100% offline & fast .oump3/.oulist packaging, with CDN fallback -->
   <script src="js/vendor/jszip.min.js"></script>
@@ -1187,7 +1187,7 @@
               </button>
             </div>
             <div style="font-size: 0.75rem; color: var(--md-sys-color-outline); margin-top: 14px;">
-              Версия: <span id="app-version-label">2.7.54</span> • Разработчик: oulan1
+              Версия: <span id="app-version-label">2.7.55</span> • Разработчик: oulan1
             </div>
           </div>
 
@@ -1292,7 +1292,7 @@
               Создано компанией <span style="color: var(--md-sys-color-primary); font-weight: 800;">ouForge™</span> в 2026 году
             </div>
             <div style="font-size: 0.75rem; margin-top: 6px; opacity: 0.65;">
-              Версия 2.7.54 • All Rights Reserved
+              Версия 2.7.55 • All Rights Reserved
             </div>
           </div>
         </section>
@@ -1547,29 +1547,25 @@
 
         <!-- SCREEN 7: ARTIST PROFILE -->
         <section class="screen" id="screen-artist">
-          <!-- Vertical 3:4 Hero Banner + Bottom Blur Name/Listens + Centered 1:1 Avatar Below -->
-          <div class="artist-hero-showcase">
-            <div class="artist-banner-vertical-box" id="artist-banner-box">
-              <img id="artist-banner-img" src="" alt="Banner" class="artist-banner-vertical-img" style="display: none;">
-              <div class="artist-banner-blur-scrim"></div>
-              <div class="artist-banner-overlay-meta">
-                <div class="artist-name-row">
-                  <h2 id="artist-name-title" class="artist-name-heading">Артист</h2>
-                  <div id="artist-verified-badge" class="badge-verified" style="display: none;" title="Официально подтверждённый артист на ouMusic">
-                    <svg class="svg-icon"><use href="#icon-verified"></use></svg>
-                    <div class="tooltip-box">Данный профиль официально верифицирован как артист на ouMusic</div>
-                  </div>
+          <!-- Seamless Top Banner (No separate boxed card): Name + Listens + 1:1 Avatar inside Banner Bottom -->
+          <div class="artist-hero-top-banner" id="artist-banner-box">
+            <img id="artist-banner-img" src="" alt="Banner" class="artist-banner-vertical-img" style="display: none;">
+            <div class="artist-banner-blur-scrim"></div>
+            <div class="artist-banner-overlay-meta">
+              <div class="artist-name-row">
+                <h2 id="artist-name-title" class="artist-name-heading">Артист</h2>
+                <div id="artist-verified-badge" class="badge-verified" style="display: none;" title="Официально подтверждённый артист на ouMusic">
+                  <svg class="svg-icon"><use href="#icon-verified"></use></svg>
+                  <div class="tooltip-box">Данный профиль официально верифицирован как артист на ouMusic</div>
                 </div>
-                <div id="artist-monthly-listens" class="artist-monthly-listens">0 прослушиваний за месяц</div>
               </div>
-            </div>
-
-            <div class="artist-avatar-standalone-wrap">
-              <div id="artist-avatar-wrap" class="artist-avatar-circle">
-                <img id="artist-avatar-img" src="" alt="Avatar" style="width: 100%; height: 100%; object-fit: cover; display: none;">
-                <span id="artist-avatar-initials" class="artist-avatar-initials">AR</span>
+              <div id="artist-monthly-listens" class="artist-monthly-listens">0 прослушиваний за месяц</div>
+              <div class="artist-avatar-inside-banner">
+                <div id="artist-avatar-wrap" class="artist-avatar-circle">
+                  <img id="artist-avatar-img" src="" alt="Avatar" style="width: 100%; height: 100%; object-fit: cover; display: none;">
+                  <span id="artist-avatar-initials" class="artist-avatar-initials">AR</span>
+                </div>
               </div>
-              <div id="artist-tracks-counter" class="artist-tracks-subcounter">0 треков в каталоге</div>
             </div>
           </div>
 
@@ -1620,6 +1616,7 @@
           <!-- Full Artist Releases -->
           <div class="section-header" style="margin-top: 22px;">
             <h3 class="section-title">Все треки и релизы</h3>
+            <span id="artist-tracks-counter" class="artist-section-hint">0 треков в каталоге</span>
           </div>
           <div class="tracks-list" id="artist-tracks-list">
             <!-- Dynamic artist tracks -->
@@ -2865,8 +2862,8 @@
   <!-- Universal Standalone Script: runs on file://, http:// and https:// without CORS blocks -->
   <script src="js/vendor/qrcode.min.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
-  <script src="js/core/sync.js?v=2.7.54"></script>
-  <script src="tracks/catalog.js?v=2.7.54"></script>
-  <script src="js/app.standalone.js?v=2.7.54"></script>
+  <script src="js/core/sync.js?v=2.7.55"></script>
+  <script src="tracks/catalog.js?v=2.7.55"></script>
+  <script src="js/app.standalone.js?v=2.7.55"></script>
 </body>
 </html>
