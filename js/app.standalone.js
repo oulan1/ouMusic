@@ -22,6 +22,25 @@
       .replace(/'/g, '&#39;');
   }
 
+  function splitArtistNames(rawArtist) {
+    const clean = String(rawArtist || '').trim();
+    if (!clean) return [];
+    const parts = clean
+      .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const seen = new Set();
+    const out = [];
+    parts.forEach((p) => {
+      const k = p.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(p);
+      }
+    });
+    return out.length > 0 ? out : [clean];
+  }
+
   /* ==========================================================================
      OUMUSIC RPC BRIDGE (Discord Rich Presence & PreMiD Integration)
      ========================================================================== */
@@ -1520,8 +1539,8 @@
     async _swapDeckAudioBlob(blob, useInstrumental) {
       if (!this.audioElement || !blob) return;
       const deck = this.audioElement;
-      const curTime = deck.currentTime || 0;
-      const wasPlaying = !deck.paused;
+      const curTime = Number.isFinite(deck.currentTime) ? deck.currentTime : 0;
+      const wasPlaying = !!(this.isPlaying || !deck.paused);
 
       if (this._tempStemBlobUrl) {
         try { URL.revokeObjectURL(this._tempStemBlobUrl); } catch (e) {}
@@ -1531,20 +1550,34 @@
       const nextUrl = URL.createObjectURL(blob);
       this._tempStemBlobUrl = nextUrl;
       this.isUsingStudioInstrumental = !!useInstrumental;
+      this._isSwitchingTrack = true;
 
-      await new Promise((resolve) => {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          try { deck.currentTime = curTime; } catch (e) {}
-          resolve();
-        };
-        deck.addEventListener('loadedmetadata', finish, { once: true });
-        deck.src = nextUrl;
-        deck.load();
-        setTimeout(finish, 400);
-      });
+      try {
+        await new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            if (curTime > 0) {
+              try {
+                const dur = deck.duration;
+                deck.currentTime = (Number.isFinite(dur) && dur > 1)
+                  ? Math.min(curTime, Math.max(0, dur - 0.25))
+                  : curTime;
+              } catch (e) {}
+            }
+            resolve();
+          };
+          deck.addEventListener('loadedmetadata', finish, { once: true });
+          deck.addEventListener('canplay', finish, { once: true });
+          deck.addEventListener('error', finish, { once: true });
+          deck.src = nextUrl;
+          deck.load();
+          setTimeout(finish, 1800);
+        });
+      } finally {
+        this._isSwitchingTrack = false;
+      }
 
       this.applyActiveFX();
       if (wasPlaying) {
@@ -3366,14 +3399,56 @@
         // A. Check local offline IndexedDB first
         const offlineRecord = await getOfflineTrack(track.id);
         if (offlineRecord && offlineRecord.audioBlob) {
+          const resolveOfflineInstrumental = async () => {
+            if (offlineRecord.instrumentalBlob) return offlineRecord.instrumentalBlob;
+            // Extract lazily from stored full .oump3 container if previously downloaded without pre-extracted stem
+            if (offlineRecord.oump3Blob && typeof unpackOump3Full === 'function') {
+              try {
+                const unp = await unpackOump3Full(offlineRecord.oump3Blob);
+                if (unp && typeof unp.getInstrumentalBlob === 'function') {
+                  const stem = await unp.getInstrumentalBlob();
+                  if (stem) {
+                    offlineRecord.instrumentalBlob = stem;
+                    saveOfflineTrack(
+                      track.id,
+                      offlineRecord.audioBlob,
+                      offlineRecord.coverBlob,
+                      offlineRecord.lyricsText || offlineRecord.lrcText || '',
+                      offlineRecord.meta,
+                      stem,
+                      offlineRecord.oump3Blob
+                    ).catch(() => {});
+                    return stem;
+                  }
+                }
+              } catch (e) {}
+            }
+            // Fallback to CDN container if online
+            if (navigator.onLine !== false) {
+              try {
+                const netRes = await fetchTrackFastest(track);
+                if (netRes && netRes.buffer) {
+                  const unpNet = await unpackOump3Full(netRes.buffer);
+                  if (unpNet && typeof unpNet.getInstrumentalBlob === 'function') {
+                    const stem = await unpNet.getInstrumentalBlob();
+                    if (stem) {
+                      offlineRecord.instrumentalBlob = stem;
+                      return stem;
+                    }
+                  }
+                }
+              } catch (e) {}
+            }
+            return null;
+          };
           const res = {
             audioBlob: offlineRecord.audioBlob,
             instrumentalBlob: offlineRecord.instrumentalBlob || null,
-            hasStudioInstrumental: !!(offlineRecord.instrumentalBlob || (offlineRecord.meta && offlineRecord.meta.hasStudioInstrumental)),
+            hasStudioInstrumental: !!(offlineRecord.instrumentalBlob || offlineRecord.oump3Blob || (offlineRecord.meta && offlineRecord.meta.hasStudioInstrumental) || track.hasStudioInstrumental || track.hasInstrumental),
             coverBlob: offlineRecord.coverBlob || null,
             lyricsText: offlineRecord.lyricsText || offlineRecord.lrcText || '',
             meta: offlineRecord.meta || {},
-            getInstrumentalBlob: async () => offlineRecord.instrumentalBlob || null
+            getInstrumentalBlob: resolveOfflineInstrumental
           };
           trackMemoryCache.set(tid, res);
           return res;
@@ -3391,7 +3466,10 @@
             const unpacked = await unpackOump3Full(cloudBuf);
             if (unpacked && unpacked.audioBlob) {
               const oump3Blob = new Blob([cloudBuf], { type: 'application/octet-stream' });
-              await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, null, oump3Blob);
+              const instStem = (unpacked.hasStudioInstrumental && typeof unpacked.getInstrumentalBlob === 'function')
+                ? await unpacked.getInstrumentalBlob().catch(() => null)
+                : null;
+              await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, instStem, oump3Blob);
               trackMemoryCache.set(tid, unpacked);
               return unpacked;
             }
@@ -4688,7 +4766,10 @@
         const unpacked = await unpackOump3Full(blob);
         updateProg(0.95);
 
-        await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, null, blob);
+        const offlineInstBlob = (unpacked.hasStudioInstrumental && typeof unpacked.getInstrumentalBlob === 'function')
+          ? await unpacked.getInstrumentalBlob().catch(() => null)
+          : null;
+        await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, offlineInstBlob, blob);
 
         if (unpacked.meta) {
           track.hasInstrumental = unpacked.meta.hasInstrumental ?? track.hasInstrumental;
@@ -7312,6 +7393,16 @@
             } catch (err) {
               console.warn('[ouMusic] Error unpacking instrumental stem:', err);
             }
+          }
+          if (!currentTrack.instrumentalBlob) {
+            try {
+              trackMemoryCache.delete(currentTrack.id || currentTrack.filename);
+              const freshData = await fetchAndUnpackTrack(currentTrack);
+              if (freshData && typeof freshData.getInstrumentalBlob === 'function') {
+                currentTrack.getInstrumentalBlob = freshData.getInstrumentalBlob;
+                currentTrack.instrumentalBlob = await freshData.getInstrumentalBlob();
+              }
+            } catch (e) {}
           }
           if (!currentTrack.instrumentalBlob) {
             showToast('Студийная минусовка не найдена в файле трека');
@@ -9999,7 +10090,10 @@
               thumbBase64: unp.meta.thumbBase64 || null
             };
             await saveTrackMetadata(meta);
-            await saveOfflineTrack(id, unp.audioBlob, unp.coverBlob, unp.lyricsText, unp.meta, null, f);
+            const instStem = (unp.hasStudioInstrumental && typeof unp.getInstrumentalBlob === 'function')
+              ? await unp.getInstrumentalBlob().catch(() => null)
+              : null;
+            await saveOfflineTrack(id, unp.audioBlob, unp.coverBlob, unp.lyricsText, unp.meta, instStem, f);
             catalogTracks.push(meta);
             renderCatalogFeed(catalogTracks);
             renderManualTracksFeed();
@@ -10295,9 +10389,20 @@
     let totalSecs = 0;
     const trackCounts = new Map();
     const artistCounts = new Map();
+    const artistDisplayNames = new Map();
     const genreCounts = new Map();
     const eraCounts = new Map();
     const trackById = new Map(tracks.map((t) => [t.id, t]));
+    const addArtistPlay = (rawArtistStr, weight = 1) => {
+      splitArtistNames(rawArtistStr).forEach((singleArtist) => {
+        const key = singleArtist.toLowerCase();
+        artistCounts.set(key, (artistCounts.get(key) || 0) + weight);
+        if (!artistDisplayNames.has(key)) {
+          const rec = verifiedArtists.get(key);
+          artistDisplayNames.set(key, (rec && rec.name) ? rec.name : singleArtist);
+        }
+      });
+    };
 
     history.forEach((h) => {
       const dur = h.durationPlayed || 120;
@@ -10306,8 +10411,7 @@
 
       const t = trackById.get(h.trackId);
       if (t) {
-        const art = t.artist || 'Неизвестный артист';
-        artistCounts.set(art, (artistCounts.get(art) || 0) + 1);
+        addArtistPlay(t.artist || 'Неизвестный артист', 1);
         const gens = Array.isArray(t.genres) ? t.genres : [t.genre || 'Electronic'];
         gens.forEach((g) => {
           if (g) genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
@@ -10351,8 +10455,7 @@
 
     if (artistCounts.size === 0 && tracks.length > 0) {
       tracks.slice(0, 5).forEach((t, i) => {
-        const art = t.artist || 'ouMusic';
-        artistCounts.set(art, 5 - i);
+        addArtistPlay(t.artist || 'ouMusic', 5 - i);
         const gens = Array.isArray(t.genres) ? t.genres : [t.genre || 'Electronic'];
         gens.forEach((g) => {
           if (g) genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
@@ -10361,9 +10464,10 @@
     }
 
     const sortedArtists = Array.from(artistCounts.entries()).sort((a, b) => b[1] - a[1]);
-    const topArtists = sortedArtists.slice(0, 5).map(([name, count]) => {
-      const rec = verifiedArtists.get(name.toLowerCase());
-      const artTrack = tracks.find((t) => (t.artist || '').toLowerCase().includes(name.toLowerCase()));
+    const topArtists = sortedArtists.slice(0, 5).map(([key, count]) => {
+      const name = artistDisplayNames.get(key) || key;
+      const rec = verifiedArtists.get(key);
+      const artTrack = tracks.find((t) => splitArtistNames(t.artist).some((a) => a.toLowerCase() === key));
       const avatar = (rec && (rec.avatar || rec.avatarUrl)) || artTrack?.coverUrl || artTrack?.thumbBase64 || '';
       return { name, count, avatar };
     });
@@ -10398,7 +10502,7 @@
     const hours = (totalSecs / 3600);
     const mins = Math.max(1, Math.round(totalSecs / 60));
     const timeFormatted = hours >= 1.0 ? `${hours.toFixed(1)} ч` : `${mins} мин`;
-    const topArtistName = topArtists[0]?.name || topTrack?.artist || 'Любимый артист';
+    const topArtistName = topArtists[0]?.name || splitArtistNames(topTrack?.artist)[0] || 'Любимый артист';
     const topGenreName = topGenres[0]?.genre || 'Electronic';
 
     const auraMap = {
@@ -10450,7 +10554,7 @@
       || topTrack;
 
     const topArtistLower = topArtistName.toLowerCase();
-    const matchesArtist = (tr) => (tr?.artist || '').toLowerCase().includes(topArtistLower);
+    const matchesArtist = (tr) => splitArtistNames(tr?.artist).some((a) => a.toLowerCase() === topArtistLower);
     const artistTrack =
       allSortedPool.find((tr) => matchesArtist(tr) && tr.id !== eraTrack.id && tr.id !== genreTrack.id)
       || allSortedPool.find((tr) => matchesArtist(tr))
