@@ -149,12 +149,14 @@ def index_tracks():
 
         meta = {}
         has_studio_inst = False
+        has_word_sync = False
         try:
             with zipfile.ZipFile(filepath, 'r') as zf:
                 namelist = zf.namelist()
                 if 'header.json' in namelist:
                     meta = json.loads(zf.read('header.json').decode('utf-8'))
                 has_studio_inst = any('instrumental.' in n.lower() for n in namelist)
+                has_word_sync = ('word_lyrics.json' in namelist or 'lyrics_words.yaml' in namelist)
         except Exception as e:
             print(f"[Warn] Could not read header.json from {filename}: {e}")
 
@@ -220,6 +222,7 @@ def index_tracks():
             "duration": meta.get('duration', existing_entry.get('duration', 0)),
             "releaseYear": release_year,
             "hasLyrics": meta.get('hasLyrics', True),
+            "hasWordSync": bool(meta.get('hasWordSync') or has_word_sync or existing_entry.get('hasWordSync', False)),
             "isExplicit": bool(is_explicit),
             "explicit": bool(is_explicit),
             "hasInstrumental": bool(has_instrumental),

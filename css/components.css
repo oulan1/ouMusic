@@ -232,6 +232,23 @@
 }
 
 /* Badges */
+.badge-word-sync {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #FCD34D 0%, #F472B6 50%, #A855F7 100%);
+  color: #161124;
+  font-weight: 900;
+  font-size: 0.66rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(244, 114, 182, 0.35);
+  user-select: none;
+}
+
 .badge-downloaded {
   color: #10B981;
   width: 16px;

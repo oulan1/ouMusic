@@ -273,7 +273,7 @@
     });
   }
 
-  async function saveOfflineTrack(id, audioBlob, coverBlob = null, lrcText = '', meta = null, instrumentalBlob = null, oump3Blob = null) {
+  async function saveOfflineTrack(id, audioBlob, coverBlob = null, lrcText = '', meta = null, instrumentalBlob = null, oump3Blob = null, wordSync = null) {
     return new Promise((resolve) => {
       const store = getStore('offline_tracks', 'readwrite');
       if (!store) return resolve(false);
@@ -286,6 +286,8 @@
         meta: meta || null,
         instrumentalBlob: instrumentalBlob || null,
         oump3Blob: oump3Blob || null,
+        wordSync: Array.isArray(wordSync) && wordSync.length > 0 ? wordSync : null,
+        hasWordSync: !!(Array.isArray(wordSync) && wordSync.length > 0 || (meta && meta.hasWordSync)),
         cachedAt: new Date().toISOString()
       });
       req.onsuccess = () => resolve(true);
@@ -1690,6 +1692,160 @@
     }
   }
 
+  function normalizeWordSyncLines(rawLines) {
+    if (!Array.isArray(rawLines) || rawLines.length === 0) return [];
+    const readMs = (obj, msKey, snakeMsKey, secKey, fallbackMs = 0) => {
+      if (obj && Number.isFinite(obj[msKey])) return Number(obj[msKey]);
+      if (obj && Number.isFinite(obj[snakeMsKey])) return Number(obj[snakeMsKey]);
+      if (obj && Number.isFinite(obj[secKey])) return Math.round(Number(obj[secKey]) * 1000);
+      const rawVal = obj ? (obj[msKey] ?? obj[snakeMsKey]) : null;
+      if (rawVal != null && Number.isFinite(Number(rawVal))) return Number(rawVal);
+      if (obj && obj[secKey] != null && Number.isFinite(Number(obj[secKey]))) {
+        return Math.round(Number(obj[secKey]) * 1000);
+      }
+      return fallbackMs;
+    };
+    const readNullableMs = (obj, msKey, snakeMsKey, secKey) => {
+      if (!obj) return null;
+      if (obj[msKey] != null && Number.isFinite(Number(obj[msKey]))) return Number(obj[msKey]);
+      if (obj[snakeMsKey] != null && Number.isFinite(Number(obj[snakeMsKey]))) return Number(obj[snakeMsKey]);
+      if (obj[secKey] != null && Number.isFinite(Number(obj[secKey]))) return Math.round(Number(obj[secKey]) * 1000);
+      return null;
+    };
+    const out = [];
+    for (let li = 0; li < rawLines.length; li++) {
+      const line = rawLines[li];
+      if (!line || typeof line !== 'object') continue;
+      const startMs = readMs(line, 'startMs', 'start_ms', 'startSec', 0);
+      let endMs = readMs(line, 'endMs', 'end_ms', 'endSec', 0);
+      const rawWords = Array.isArray(line.words) ? line.words : [];
+      const words = rawWords.map((w) => ({
+        text: String(w.text ?? ''),
+        startMs: readMs(w, 'startMs', 'start_ms', 'startSec', startMs),
+        endMs: readNullableMs(w, 'endMs', 'end_ms', 'endSec')
+      }));
+
+      if (!endMs || endMs <= startMs) {
+        const nxt = rawLines[li + 1];
+        const nxtStart = nxt ? readMs(nxt, 'startMs', 'start_ms', 'startSec', 0) : 0;
+        if (nxtStart > startMs) endMs = nxtStart;
+        else {
+          const lastW = words[words.length - 1];
+          endMs = Math.max(startMs + 800, (lastW ? lastW.startMs : startMs) + 450);
+        }
+      }
+
+      for (let wi = 0; wi < words.length; wi++) {
+        const curW = words[wi];
+        if (curW.endMs === null || curW.endMs <= curW.startMs) {
+          const nxtW = words[wi + 1];
+          if (nxtW && nxtW.startMs > curW.startMs) curW.endMs = nxtW.startMs;
+          else curW.endMs = Math.max(curW.startMs + 280, endMs);
+        }
+      }
+
+      const lineText = String(line.text ?? '') || words.map((w) => w.text).join('');
+      if (lineText || words.length > 0) {
+        out.push({
+          text: lineText,
+          startSec: startMs / 1000,
+          endSec: endMs / 1000,
+          words: words.map((w) => ({
+            text: w.text,
+            startSec: w.startMs / 1000,
+            endSec: w.endMs / 1000
+          }))
+        });
+      }
+    }
+    return out;
+  }
+
+  function parseWordLyricsYamlClient(rawYaml) {
+    if (!rawYaml || !String(rawYaml).trim()) return [];
+    const textLines = String(rawYaml).replace(/\r\n/g, '\n').split('\n');
+    let inLines = false;
+    let inWords = false;
+    let lineItemIndent = null;
+    let curLine = null;
+    let curWord = null;
+    const rawLines = [];
+
+    const unquote = (val) => {
+      let s = String(val || '').trim();
+      if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+        s = s.slice(1, -1).replace(/''/g, "'");
+      }
+      return s;
+    };
+
+    const flushWord = () => {
+      if (curLine && curWord) curLine.words.push(curWord);
+      curWord = null;
+    };
+    const flushLine = () => {
+      flushWord();
+      if (curLine) rawLines.push(curLine);
+      curLine = null;
+    };
+
+    for (let i = 0; i < textLines.length; i++) {
+      const raw = textLines[i];
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const indent = raw.length - raw.trimStart().length;
+
+      if (indent === 0 && /^[a-zA-Z_]+:\s*/.test(trimmed)) {
+        flushLine();
+        if (trimmed.startsWith('lines:')) {
+          inLines = true;
+          inWords = false;
+          lineItemIndent = null;
+        } else {
+          inLines = false;
+          inWords = false;
+        }
+        continue;
+      }
+      if (!inLines) continue;
+
+      const dashText = trimmed.match(/^-\s+text:\s*(.*)$/);
+      if (dashText) {
+        if (lineItemIndent === null) lineItemIndent = indent;
+        if (indent <= lineItemIndent) {
+          flushLine();
+          curLine = { text: unquote(dashText[1]), start_ms: 0, end_ms: 0, words: [] };
+          inWords = false;
+          continue;
+        }
+        if (curLine && inWords) {
+          flushWord();
+          curWord = { text: unquote(dashText[1]), start_ms: curLine.start_ms, end_ms: null };
+          continue;
+        }
+      }
+      if (!curLine) continue;
+
+      if (/^words:\s*$/.test(trimmed)) {
+        inWords = true;
+        continue;
+      }
+      if (!inWords) {
+        const mStart = trimmed.match(/^start_ms:\s*(\d+)/);
+        if (mStart) { curLine.start_ms = parseInt(mStart[1], 10) || 0; continue; }
+        const mEnd = trimmed.match(/^end_ms:\s*(\d+)/);
+        if (mEnd) { curLine.end_ms = parseInt(mEnd[1], 10) || 0; continue; }
+      } else if (curWord) {
+        const mWStart = trimmed.match(/^start_ms:\s*(\d+)/);
+        if (mWStart) { curWord.start_ms = parseInt(mWStart[1], 10) || 0; continue; }
+        const mWEnd = trimmed.match(/^end_ms:\s*(\d+)/);
+        if (mWEnd) { curWord.end_ms = parseInt(mWEnd[1], 10) || 0; continue; }
+      }
+    }
+    flushLine();
+    return normalizeWordSyncLines(rawLines);
+  }
+
   async function unpackOump3Full(arrayBufferOrBlob) {
     if (typeof window.JSZip === 'undefined') throw new Error('JSZip не загружен');
     const zip = await window.JSZip.loadAsync(arrayBufferOrBlob);
@@ -1698,17 +1854,32 @@
     const aFile = zip.file('audio.mp3') || zip.file('audio.wav') || zip.file(/audio\.(mp3|wav|ogg)$/i)[0];
     const cFile = zip.file('cover.jpg') || zip.file('cover.png') || zip.file(/cover\.(jpg|png|webp)$/i)[0];
     const lFile = zip.file('lyrics.lrc');
+    const wJsonFile = zip.file('word_lyrics.json');
+    const wYamlFile = zip.file('lyrics_words.yaml') || zip.file('lyrics.yaml') || zip.file('lyrics.lyricsfile.yaml');
 
     // Parallel concurrent asset extraction for 3x faster decompression
-    const [headerText, rawAudioBlob, rawCoverBlob, lyricsText] = await Promise.all([
+    const [headerText, rawAudioBlob, rawCoverBlob, lyricsText, wJsonText, wYamlText] = await Promise.all([
       hFile ? hFile.async('text').catch(() => '{}') : Promise.resolve('{}'),
       aFile ? aFile.async('blob').catch(() => null) : Promise.resolve(null),
       cFile ? cFile.async('blob').catch(() => null) : Promise.resolve(null),
-      lFile ? lFile.async('text').catch(() => '') : Promise.resolve('')
+      lFile ? lFile.async('text').catch(() => '') : Promise.resolve(''),
+      wJsonFile ? wJsonFile.async('text').catch(() => '') : Promise.resolve(''),
+      wYamlFile ? wYamlFile.async('text').catch(() => '') : Promise.resolve('')
     ]);
 
     let meta = {};
     try { meta = JSON.parse(headerText); } catch (e) {}
+
+    let wordSyncData = [];
+    if (wJsonText) {
+      try {
+        const parsedJson = JSON.parse(wJsonText);
+        const rawArr = Array.isArray(parsedJson) ? parsedJson : (parsedJson && parsedJson.lines);
+        wordSyncData = normalizeWordSyncLines(rawArr);
+      } catch (e) {}
+    } else if (wYamlText) {
+      wordSyncData = parseWordLyricsYamlClient(wYamlText);
+    }
 
     let audioBlob = null;
     if (rawAudioBlob && aFile) {
@@ -1725,12 +1896,15 @@
     // Studio Instrumental (Lazy Loader stays on-demand)
     const instFile = zip.file('instrumental.mp3') || zip.file('instrumental.wav') || zip.file(/instrumental\.(mp3|wav|ogg|m4a)$/i)[0];
     const hasStudioInstrumental = !!instFile || !!(meta && meta.hasStudioInstrumental);
+    const hasWordSync = wordSyncData.length > 0 || !!(meta && meta.hasWordSync);
 
     return {
       meta,
       audioBlob,
       coverBlob,
       lyricsText: lyricsText || '',
+      wordSyncData,
+      hasWordSync,
       hasStudioInstrumental,
       getInstrumentalBlob: async () => {
         if (!instFile) return null;
@@ -2580,6 +2754,7 @@
         <div class="track-artist">${artistsHtml}</div>
       </div>
       <div class="track-actions">
+        ${track.hasWordSync ? '<span class="badge-word-sync" title="Поддерживается пословная синхронизация (Word Synced)">W</span>' : ''}
         <button class="icon-btn track-options-trigger" title="Опции" onclick="event.stopPropagation();">
           <svg class="svg-icon"><use href="#icon-more-vert"></use></svg>
         </button>
@@ -2978,20 +3153,26 @@
     const encName = encodeURIComponent(rawName);
     const storageRepo = track.storageRepo || 'oulan1/music-1';
 
+    const versionTag = track.size ? `v=${encodeURIComponent(String(track.size))}` : (track.updatedAt ? `v=${encodeURIComponent(String(track.updatedAt))}` : '');
+    const withVersion = (url) => {
+      if (!url || !versionTag || url.includes('?')) return url;
+      return `${url}?${versionTag}`;
+    };
+
     const urls = [];
 
     // 1. Primary: jsDelivr Multi-CDN (Ultra-fast global edge points, unblocked in CIS, HTTP/2 & HTTP/3)
     if (track.cdnUrl) {
-      urls.push(track.cdnUrl);
+      urls.push(withVersion(track.cdnUrl));
     } else if (storageRepo) {
-      urls.push(`https://cdn.jsdelivr.net/gh/${storageRepo}@main/tracks/${encName}`);
+      urls.push(withVersion(`https://cdn.jsdelivr.net/gh/${storageRepo}@main/tracks/${encName}`));
     }
 
     // 2. Direct GitHub Raw from storage repository (Fallback)
     if (track.fallbackUrl) {
-      urls.push(track.fallbackUrl);
+      urls.push(withVersion(track.fallbackUrl));
     } else if (storageRepo) {
-      urls.push(`https://raw.githubusercontent.com/${storageRepo}/main/tracks/${encName}`);
+      urls.push(withVersion(`https://raw.githubusercontent.com/${storageRepo}/main/tracks/${encName}`));
     }
 
     // 3. Local relative paths
@@ -3441,18 +3622,42 @@
             }
             return null;
           };
-          const res = {
-            audioBlob: offlineRecord.audioBlob,
-            instrumentalBlob: offlineRecord.instrumentalBlob || null,
-            hasStudioInstrumental: !!(offlineRecord.instrumentalBlob || offlineRecord.oump3Blob || (offlineRecord.meta && offlineRecord.meta.hasStudioInstrumental) || track.hasStudioInstrumental || track.hasInstrumental),
-            coverBlob: offlineRecord.coverBlob || null,
-            lyricsText: offlineRecord.lyricsText || offlineRecord.lrcText || '',
-            meta: offlineRecord.meta || {},
-            getInstrumentalBlob: resolveOfflineInstrumental
-          };
-          trackMemoryCache.set(tid, res);
-          return res;
-        }
+            const offlineWordSync = (Array.isArray(offlineRecord.wordSync) && offlineRecord.wordSync.length > 0)
+              ? normalizeWordSyncLines(offlineRecord.wordSync)
+              : [];
+            if (offlineWordSync.length === 0 && offlineRecord.oump3Blob && typeof unpackOump3Full === 'function') {
+              try {
+                const unpW = await unpackOump3Full(offlineRecord.oump3Blob);
+                if (unpW && Array.isArray(unpW.wordSyncData) && unpW.wordSyncData.length > 0) {
+                  offlineWordSync.push(...unpW.wordSyncData);
+                  offlineRecord.wordSync = offlineWordSync;
+                  saveOfflineTrack(
+                    track.id,
+                    offlineRecord.audioBlob,
+                    offlineRecord.coverBlob,
+                    offlineRecord.lyricsText || offlineRecord.lrcText || '',
+                    offlineRecord.meta,
+                    offlineRecord.instrumentalBlob || null,
+                    offlineRecord.oump3Blob,
+                    offlineWordSync
+                  ).catch(() => {});
+                }
+              } catch (e) {}
+            }
+            const res = {
+              audioBlob: offlineRecord.audioBlob,
+              instrumentalBlob: offlineRecord.instrumentalBlob || null,
+              hasStudioInstrumental: !!(offlineRecord.instrumentalBlob || offlineRecord.oump3Blob || (offlineRecord.meta && offlineRecord.meta.hasStudioInstrumental) || track.hasStudioInstrumental || track.hasInstrumental),
+              coverBlob: offlineRecord.coverBlob || null,
+              lyricsText: offlineRecord.lyricsText || offlineRecord.lrcText || '',
+              wordSyncData: offlineWordSync,
+              hasWordSync: !!(offlineWordSync.length > 0 || offlineRecord.hasWordSync || (offlineRecord.meta && offlineRecord.meta.hasWordSync) || track.hasWordSync),
+              meta: offlineRecord.meta || {},
+              getInstrumentalBlob: resolveOfflineInstrumental
+            };
+            trackMemoryCache.set(tid, res);
+            return res;
+          }
 
         // Strict offline policy: do not play non-downloaded tracks offline
         if (navigator.onLine === false) {
@@ -3469,7 +3674,7 @@
               const instStem = (unpacked.hasStudioInstrumental && typeof unpacked.getInstrumentalBlob === 'function')
                 ? await unpacked.getInstrumentalBlob().catch(() => null)
                 : null;
-              await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, instStem, oump3Blob);
+              await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, instStem, oump3Blob, unpacked.wordSyncData || null);
               trackMemoryCache.set(tid, unpacked);
               return unpacked;
             }
@@ -3660,6 +3865,10 @@
     track.originalAudioBlob = data.audioBlob;
     track.hasStudioInstrumental = data.hasStudioInstrumental;
     track.getInstrumentalBlob = data.getInstrumentalBlob;
+    if (Array.isArray(data.wordSyncData) && data.wordSyncData.length > 0) {
+      track.wordSyncData = data.wordSyncData;
+      track.hasWordSync = true;
+    }
     if (data.coverBlob && !track.coverUrl?.startsWith('blob:')) {
       try { track.coverUrl = URL.createObjectURL(data.coverBlob); } catch (e) {}
     }
@@ -3667,6 +3876,7 @@
     if (data.meta) {
       if (data.meta.hasInstrumental !== undefined) track.hasInstrumental = data.meta.hasInstrumental;
       if (data.meta.hasStudioInstrumental !== undefined) track.hasStudioInstrumental = data.meta.hasStudioInstrumental;
+      if (data.meta.hasWordSync !== undefined) track.hasWordSync = data.meta.hasWordSync || track.hasWordSync;
       if (data.meta.instrumentalConfig) track.instrumentalConfig = data.meta.instrumentalConfig;
       if (data.meta.isExplicit !== undefined) track.isExplicit = data.meta.isExplicit;
       if (data.meta.aiFact) track.aiFact = data.meta.aiFact;
@@ -4769,7 +4979,7 @@
         const offlineInstBlob = (unpacked.hasStudioInstrumental && typeof unpacked.getInstrumentalBlob === 'function')
           ? await unpacked.getInstrumentalBlob().catch(() => null)
           : null;
-        await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, offlineInstBlob, blob);
+        await saveOfflineTrack(track.id, unpacked.audioBlob, unpacked.coverBlob, unpacked.lyricsText, unpacked.meta, offlineInstBlob, blob, unpacked.wordSyncData || null);
 
         if (unpacked.meta) {
           track.hasInstrumental = unpacked.meta.hasInstrumental ?? track.hasInstrumental;
@@ -6310,10 +6520,23 @@
 
   /* Fullscreen Lyrics Overlay & 60 FPS Smooth Interpolation Engine */
   let currentParsedLyrics = [];
+  let currentWordSyncedLyrics = [];
+  let isActiveLyricsWordMode = false;
   let cachedLyricElements = [];
+  let cachedWordSpanGroups = []; // Per-line array of { el, startSec, endSec }
   let cachedLyricStates = []; // 0 = upcoming, 1 = near-1, 2 = active, 3 = past
   let activeLyricIndex = -1;
   let lastIntroStateKey = '';
+
+  function getLyricsSyncMode() {
+    try {
+      const m = localStorage.getItem('oumusic_lyrics_sync_mode');
+      return (m === 'lines' || m === 'word') ? m : 'word';
+    } catch (e) {
+      return 'word';
+    }
+  }
+  window.getLyricsSyncMode = getLyricsSyncMode;
 
   window.isLyricsUserScrolling = false;
   let lyricsInactivityTimer = null;
@@ -6399,8 +6622,17 @@
 
   function loadLyrics(lrcText, track) {
     currentParsedLyrics = parseLRC(lrcText);
+    const trackWords = (track && Array.isArray(track.wordSyncData) && track.wordSyncData.length > 0)
+      ? track.wordSyncData
+      : [];
+    const wantWordMode = getLyricsSyncMode() === 'word';
+    isActiveLyricsWordMode = !!(wantWordMode && trackWords.length > 0);
+    currentWordSyncedLyrics = isActiveLyricsWordMode ? trackWords : [];
     renderLyricsDisplay();
     registerLyricsScrollListener();
+    if (engine.audioElement) {
+      updateActiveLyric(engine.audioElement.currentTime || 0, true);
+    }
   }
   window.loadLyrics = loadLyrics;
 
@@ -6417,11 +6649,16 @@
     container.scrollTop = 0;
     container.innerHTML = '';
     cachedLyricElements = [];
+    cachedWordSpanGroups = [];
     cachedLyricStates = [];
     activeLyricIndex = -1;
     lastIntroStateKey = '';
 
-    if (currentParsedLyrics.length === 0) {
+    const activeList = isActiveLyricsWordMode
+      ? currentWordSyncedLyrics.map((w) => ({ time: w.startSec, endSec: w.endSec, text: w.text, words: w.words }))
+      : currentParsedLyrics;
+
+    if (activeList.length === 0) {
       container.innerHTML = `
         <div style="color: var(--md-sys-color-outline); font-size: 1.1rem; margin-top: 40px; text-align: center;">
           Текст песни для этого трека отсутствует
@@ -6430,7 +6667,7 @@
       return;
     }
 
-    const firstTimed = currentParsedLyrics.find((l) => l.time !== null);
+    const firstTimed = activeList.find((l) => l.time !== null && l.time !== undefined);
     if (firstTimed && firstTimed.time > 1.0) {
       const introRow = document.createElement('div');
       introRow.className = 'lyric-line lyric-intro-row active';
@@ -6448,16 +6685,41 @@
     }
 
     const frag = document.createDocumentFragment();
-    currentParsedLyrics.forEach((item, index) => {
+    activeList.forEach((item, index) => {
       const line = document.createElement('div');
-      line.className = 'lyric-line';
+      line.className = isActiveLyricsWordMode && item.words && item.words.length > 0
+        ? 'lyric-line word-synced-line'
+        : 'lyric-line';
       line.setAttribute('data-index', index);
-      line.textContent = item.text;
+
+      const wordGroup = [];
+      if (isActiveLyricsWordMode && Array.isArray(item.words) && item.words.length > 0) {
+        item.words.forEach((w) => {
+          const span = document.createElement('span');
+          span.className = 'karaoke-word';
+          span.textContent = w.text;
+          span.style.setProperty('--word-pct', '0%');
+          span.addEventListener('click', (e) => {
+            if (window.isQuoteSelectionMode) return;
+            e.stopPropagation();
+            if (w.startSec !== null && w.startSec !== undefined) {
+              engine.seek(w.startSec);
+              engine.softPlay();
+              window.isLyricsUserScrolling = false;
+              updateActiveLyric(w.startSec, true);
+            }
+          });
+          line.appendChild(span);
+          wordGroup.push({ el: span, startSec: w.startSec, endSec: w.endSec });
+        });
+      } else {
+        line.textContent = item.text;
+      }
 
       line.addEventListener('click', () => {
         if (window.isQuoteSelectionMode) {
           window.toggleQuoteLineSelect(index, line);
-        } else if (item.time !== null) {
+        } else if (item.time !== null && item.time !== undefined) {
           engine.seek(item.time);
           engine.softPlay();
           window.isLyricsUserScrolling = false;
@@ -6466,6 +6728,7 @@
       });
 
       cachedLyricElements.push(line);
+      cachedWordSpanGroups.push(wordGroup);
       cachedLyricStates.push(0);
       frag.appendChild(line);
     });
@@ -6480,10 +6743,46 @@
     if (nextState === 3) el.classList.add('past');
     else if (nextState === 2) el.classList.add('active');
     else if (nextState === 1) el.classList.add('near-1');
+
+    // Reset word progress cleanly when a line leaves active state
+    const words = cachedWordSpanGroups[idx];
+    if (words && words.length > 0 && nextState !== 2) {
+      const donePct = nextState === 3 ? '100%' : '0%';
+      words.forEach((w) => {
+        w.el.style.setProperty('--word-pct', donePct);
+        w.el.classList.toggle('word-done', nextState === 3);
+        w.el.classList.remove('word-singing');
+      });
+    }
+  }
+
+  function updateWordHighlightAtLine(lineIdx, currentTime) {
+    const words = cachedWordSpanGroups[lineIdx];
+    if (!words || words.length === 0) return;
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      const dur = Math.max(0.05, w.endSec - w.startSec);
+      if (currentTime >= w.endSec) {
+        w.el.style.setProperty('--word-pct', '100%');
+        w.el.classList.add('word-done');
+        w.el.classList.remove('word-singing');
+      } else if (currentTime <= w.startSec) {
+        w.el.style.setProperty('--word-pct', '0%');
+        w.el.classList.remove('word-done', 'word-singing');
+      } else {
+        const pct = Math.max(0, Math.min(100, ((currentTime - w.startSec) / dur) * 100));
+        w.el.style.setProperty('--word-pct', `${pct.toFixed(1)}%`);
+        w.el.classList.remove('word-done');
+        w.el.classList.add('word-singing');
+      }
+    }
   }
 
   function updateActiveLyric(currentTime, forceScroll = false) {
-    if (currentParsedLyrics.length === 0 || cachedLyricElements.length === 0) return;
+    const activeList = isActiveLyricsWordMode
+      ? currentWordSyncedLyrics.map((w) => ({ time: w.startSec, text: w.text }))
+      : currentParsedLyrics;
+    if (activeList.length === 0 || cachedLyricElements.length === 0) return;
 
     const container = document.getElementById('lyrics-scroll-container');
     if (!container) return;
@@ -6492,7 +6791,7 @@
     const introDots = document.getElementById('intro-dots');
     const introCount = document.getElementById('intro-count');
 
-    const firstTimed = currentParsedLyrics.find((l) => l.time !== null);
+    const firstTimed = activeList.find((l) => l.time !== null && l.time !== undefined);
     const firstTime = firstTimed ? firstTimed.time : null;
 
     // 1. Before first vocal (Intro state)
@@ -6546,10 +6845,10 @@
     }
 
     let newIdx = -1;
-    for (let i = 0; i < currentParsedLyrics.length; i++) {
-      if (currentParsedLyrics[i].time !== null && currentTime >= currentParsedLyrics[i].time) {
+    for (let i = 0; i < activeList.length; i++) {
+      if (activeList[i].time !== null && activeList[i].time !== undefined && currentTime >= activeList[i].time) {
         newIdx = i;
-      } else if (currentParsedLyrics[i].time !== null) {
+      } else if (activeList[i].time !== null && activeList[i].time !== undefined) {
         break;
       }
     }
@@ -6557,8 +6856,8 @@
     if (newIdx !== activeLyricIndex || forceScroll) {
       const prevIdx = activeLyricIndex;
       activeLyricIndex = newIdx;
-      const currentLyricText = (newIdx >= 0 && currentParsedLyrics[newIdx])
-        ? (currentParsedLyrics[newIdx].text || '').trim()
+      const currentLyricText = (newIdx >= 0 && activeList[newIdx])
+        ? (activeList[newIdx].text || '').trim()
         : '';
       if (typeof updateOUMusicRPC === 'function') {
         updateOUMusicRPC({
@@ -6567,7 +6866,6 @@
         });
       }
 
-      // O(1) differential DOM update on normal playback; full pass only on jump/seek
       if (!forceScroll && prevIdx >= 0 && newIdx === prevIdx + 1) {
         applyLyricStateAt(prevIdx, 3);
         applyLyricStateAt(newIdx, 2);
@@ -6583,6 +6881,10 @@
         const targetY = getLyricTargetScrollY(container, cachedLyricElements[newIdx]);
         smoothScrollLyricsTo(container, targetY);
       }
+    }
+
+    if (isActiveLyricsWordMode && activeLyricIndex >= 0) {
+      updateWordHighlightAtLine(activeLyricIndex, currentTime);
     }
   }
 
@@ -7352,8 +7654,12 @@
       }
       activeLyricIndex = -1;
 
-      // Load lyrics for the new track
+      // Load lyrics (and offline Word Synced data) for the new track
       const off = await getOfflineTrack(track.id);
+      if ((!track.wordSyncData || track.wordSyncData.length === 0) && off && Array.isArray(off.wordSync) && off.wordSync.length > 0) {
+        track.wordSyncData = normalizeWordSyncLines(off.wordSync);
+        track.hasWordSync = true;
+      }
       const lrc = track.lyricsText || track.lrcText || (off && (off.lyricsText || off.lrcText)) || '';
       loadLyrics(lrc, track);
 
@@ -8441,6 +8747,23 @@
         const size = btn.getAttribute('data-fontsize') || 'medium';
         document.documentElement.setAttribute('data-font-size', size);
         try { localStorage.setItem('oumusic_font_size', size); } catch (e) {}
+      });
+    });
+
+    // Karaoke lyrics sync mode selector (Lines vs Word Synced)
+    const lyricSyncBtns = document.querySelectorAll('[data-lyric-sync-mode]');
+    const savedLyricSyncMode = getLyricsSyncMode();
+    lyricSyncBtns.forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-lyric-sync-mode') === savedLyricSyncMode);
+      b.addEventListener('click', () => {
+        lyricSyncBtns.forEach((x) => x.classList.remove('active'));
+        b.classList.add('active');
+        const mode = b.getAttribute('data-lyric-sync-mode') || 'word';
+        try { localStorage.setItem('oumusic_lyrics_sync_mode', mode); } catch (e) {}
+        if (currentTrack && typeof loadLyrics === 'function') {
+          loadLyrics(currentTrack.lyricsText || currentTrack.lrcText || '', currentTrack);
+        }
+        showToast(mode === 'word' ? 'Включена пословная синхронизация (при наличии)' : 'Режим караоке: только строчки');
       });
     });
 

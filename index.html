@@ -31,10 +31,10 @@
   <link rel="icon" type="image/png" href="assets/oumusic.png">
 
   <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=2.7.56">
-  <link rel="stylesheet" href="css/main.css?v=2.7.56">
-  <link rel="stylesheet" href="css/components.css?v=2.7.56">
-  <link rel="stylesheet" href="css/player.css?v=2.7.56">
+  <link rel="stylesheet" href="css/tokens.css?v=2.7.57">
+  <link rel="stylesheet" href="css/main.css?v=2.7.57">
+  <link rel="stylesheet" href="css/components.css?v=2.7.57">
+  <link rel="stylesheet" href="css/player.css?v=2.7.57">
 
   <!-- Local JSZip bundle for 100% offline & fast .oump3/.oulist packaging, with CDN fallback -->
   <script src="js/vendor/jszip.min.js"></script>
@@ -1076,6 +1076,18 @@
                 <button class="chip" data-fontsize="large">Крупный</button>
               </div>
             </div>
+
+            <!-- Karaoke Lyrics Sync Mode -->
+            <div style="margin-top: 16px;">
+              <div style="font-size: 0.85rem; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
+                <span>Синхронизация текста в караоке:</span>
+                <span class="badge-word-sync" title="Синхронизация по словам">W</span>
+              </div>
+              <div class="chips-scroll-row" id="lyrics-sync-mode-chips">
+                <button class="chip" data-lyric-sync-mode="lines" type="button">Только строчки</button>
+                <button class="chip active" data-lyric-sync-mode="word" type="button">Строчки + по словам (Word Sync)</button>
+              </div>
+            </div>
           </div>
 
           <!-- Sound Engine M-Core Settings -->
@@ -1187,7 +1199,7 @@
               </button>
             </div>
             <div style="font-size: 0.75rem; color: var(--md-sys-color-outline); margin-top: 14px;">
-              Версия: <span id="app-version-label">2.7.56</span> • Разработчик: oulan1
+              Версия: <span id="app-version-label">2.7.57</span> • Разработчик: oulan1
             </div>
           </div>
 
@@ -1292,7 +1304,7 @@
               Создано компанией <span style="color: var(--md-sys-color-primary); font-weight: 800;">ouForge™</span> в 2026 году
             </div>
             <div style="font-size: 0.75rem; margin-top: 6px; opacity: 0.65;">
-              Версия 2.7.56 • All Rights Reserved
+              Версия 2.7.57 • All Rights Reserved
             </div>
           </div>
         </section>
@@ -2862,8 +2874,8 @@
   <!-- Universal Standalone Script: runs on file://, http:// and https:// without CORS blocks -->
   <script src="js/vendor/qrcode.min.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
-  <script src="js/core/sync.js?v=2.7.56"></script>
-  <script src="tracks/catalog.js?v=2.7.56"></script>
-  <script src="js/app.standalone.js?v=2.7.56"></script>
+  <script src="js/core/sync.js?v=2.7.57"></script>
+  <script src="tracks/catalog.js?v=2.7.57"></script>
+  <script src="js/app.standalone.js?v=2.7.57"></script>
 </body>
 </html>

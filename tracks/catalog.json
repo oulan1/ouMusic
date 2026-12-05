@@ -54,13 +54,14 @@
     "hasInstrumental": true,
     "hasStudioInstrumental": true,
     "aiFact": "Ностальгический 8-битный вайб ночных дорог, дождя и светлой грусти. Sqwore упаковал личную историю о недосказанности в атмосферный чиптюн-звук.",
-    "size": 7490688,
+    "size": 7516959,
     "updatedAt": "2026-11-16T18:18:46.093822+00:00",
     "storageRepo": "oulan1/music-1",
     "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/sqwore_barry_dylan.jpg",
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/Sqwore%20-%20Barry%20Dylan.oump3",
     "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/Sqwore%20-%20Barry%20Dylan.oump3",
-    "releaseYear": 2025
+    "releaseYear": 2025,
+    "hasWordSync": true
   },
   {
     "id": "velial_squad,_shtrihcod_ночной_дозор",
