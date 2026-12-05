@@ -2513,8 +2513,19 @@
     });
     localSaved.forEach((m) => {
       if (m && m.id) {
-        const existing = map.get(m.id) || {};
-        map.set(m.id, { ...existing, ...m });
+        const existing = map.get(m.id);
+        if (existing) {
+          map.set(m.id, {
+            ...m,
+            ...existing,
+            isDownloaded: !!(existing.isDownloaded || m.isDownloaded),
+            hasWordSync: !!(existing.hasWordSync || m.hasWordSync),
+            thumbBase64: existing.thumbBase64 || m.thumbBase64 || null,
+            lyricsText: existing.lyricsText || m.lyricsText || existing.lrcText || m.lrcText || ''
+          });
+        } else {
+          map.set(m.id, { ...m });
+        }
       }
     });
     // Ensure any track whose audio is in offline_tracks is recoverable even if metadata cache was missing
@@ -3641,6 +3652,37 @@
                     offlineRecord.oump3Blob,
                     offlineWordSync
                   ).catch(() => {});
+                }
+              } catch (e) {}
+            }
+            if (
+              offlineWordSync.length === 0 &&
+              navigator.onLine !== false &&
+              (track.hasWordSync || offlineRecord.hasWordSync || (offlineRecord.meta && offlineRecord.meta.hasWordSync))
+            ) {
+              try {
+                const netRes = await fetchTrackFastest(track);
+                if (netRes && netRes.buffer && typeof unpackOump3Full === 'function') {
+                  const unpNet = await unpackOump3Full(netRes.buffer);
+                  if (unpNet && Array.isArray(unpNet.wordSyncData) && unpNet.wordSyncData.length > 0) {
+                    offlineWordSync.push(...unpNet.wordSyncData);
+                    offlineRecord.wordSync = offlineWordSync;
+                    if (unpNet.lyricsText) offlineRecord.lyricsText = unpNet.lyricsText;
+                    const updatedBlob = new Blob([netRes.buffer], { type: 'application/zip' });
+                    offlineRecord.oump3Blob = updatedBlob;
+                    const mergedMeta = { ...(offlineRecord.meta || {}), ...(unpNet.meta || {}), hasWordSync: true };
+                    offlineRecord.meta = mergedMeta;
+                    saveOfflineTrack(
+                      track.id,
+                      offlineRecord.audioBlob,
+                      offlineRecord.coverBlob,
+                      offlineRecord.lyricsText || offlineRecord.lrcText || '',
+                      mergedMeta,
+                      offlineRecord.instrumentalBlob || null,
+                      updatedBlob,
+                      offlineWordSync
+                    ).catch(() => {});
+                  }
                 }
               } catch (e) {}
             }
@@ -6628,6 +6670,9 @@
     const wantWordMode = getLyricsSyncMode() === 'word';
     isActiveLyricsWordMode = !!(wantWordMode && trackWords.length > 0);
     currentWordSyncedLyrics = isActiveLyricsWordMode ? trackWords : [];
+    if (typeof syncKaraokeWordSyncBtn === 'function') {
+      syncKaraokeWordSyncBtn(track);
+    }
     renderLyricsDisplay();
     registerLyricsScrollListener();
     if (engine.audioElement) {
@@ -6695,22 +6740,32 @@
       const wordGroup = [];
       if (isActiveLyricsWordMode && Array.isArray(item.words) && item.words.length > 0) {
         item.words.forEach((w) => {
-          const span = document.createElement('span');
-          span.className = 'karaoke-word';
-          span.textContent = w.text;
-          span.style.setProperty('--word-pct', '0%');
-          span.addEventListener('click', (e) => {
-            if (window.isQuoteSelectionMode) return;
-            e.stopPropagation();
-            if (w.startSec !== null && w.startSec !== undefined) {
-              engine.seek(w.startSec);
-              engine.softPlay();
-              window.isLyricsUserScrolling = false;
-              updateActiveLyric(w.startSec, true);
-            }
-          });
-          line.appendChild(span);
-          wordGroup.push({ el: span, startSec: w.startSec, endSec: w.endSec });
+          const rawWordText = String(w.text ?? '');
+          const wsMatch = rawWordText.match(/^(.*?)(\s+)$/s);
+          const visibleText = wsMatch ? wsMatch[1] : rawWordText;
+          const trailingSpace = wsMatch ? wsMatch[2] : '';
+
+          if (visibleText) {
+            const span = document.createElement('span');
+            span.className = 'karaoke-word';
+            span.textContent = visibleText;
+            span.style.setProperty('--word-pct', '0%');
+            span.addEventListener('click', (e) => {
+              if (window.isQuoteSelectionMode) return;
+              e.stopPropagation();
+              if (w.startSec !== null && w.startSec !== undefined) {
+                engine.seek(w.startSec);
+                engine.softPlay();
+                window.isLyricsUserScrolling = false;
+                updateActiveLyric(w.startSec, true);
+              }
+            });
+            line.appendChild(span);
+            wordGroup.push({ el: span, startSec: w.startSec, endSec: w.endSec });
+          }
+          if (trailingSpace) {
+            line.appendChild(document.createTextNode(trailingSpace));
+          }
         });
       } else {
         line.textContent = item.text;
@@ -7542,10 +7597,18 @@
       if (titleEl) titleEl.textContent = currentTrack.title || 'Трек';
       if (artistEl) artistEl.textContent = currentTrack.artist || 'Артист';
       if (typeof syncKaraokeInstrumentalBtn === 'function') syncKaraokeInstrumentalBtn(currentTrack);
+      if (typeof syncKaraokeWordSyncBtn === 'function') syncKaraokeWordSyncBtn(currentTrack);
 
-      // If lyrics not loaded, try retrieving from offline store
-      if (currentParsedLyrics.length === 0) {
+      // Ensure lyrics (and any Word Sync data) are loaded before displaying Karaoke
+      const needsWordReload = !!(
+        currentTrack.hasWordSync &&
+        (!Array.isArray(currentTrack.wordSyncData) || currentTrack.wordSyncData.length === 0)
+      );
+      if (currentParsedLyrics.length === 0 || needsWordReload) {
         const off = await getOfflineTrack(currentTrack.id);
+        if (off && Array.isArray(off.wordSync) && off.wordSync.length > 0 && (!currentTrack.wordSyncData || currentTrack.wordSyncData.length === 0)) {
+          currentTrack.wordSyncData = normalizeWordSyncLines(off.wordSync);
+        }
         const lrc = currentTrack.lyricsText || currentTrack.lrcText || (off && (off.lyricsText || off.lrcText)) || '';
         loadLyrics(lrc, currentTrack);
       }
@@ -7627,6 +7690,39 @@
     }
     window.syncKaraokeInstrumentalBtn = syncKaraokeInstrumentalBtn;
 
+    function syncKaraokeWordSyncBtn(track) {
+      const btn = document.getElementById('lyrics-word-sync-toggle');
+      const label = document.getElementById('lyrics-word-sync-label');
+      if (!btn) return;
+      const t = track || currentTrack;
+      const hasWords = !!(t && ((Array.isArray(t.wordSyncData) && t.wordSyncData.length > 0) || t.hasWordSync));
+      btn.style.display = hasWords ? 'inline-flex' : 'none';
+      if (!hasWords) return;
+      const isWordOn = getLyricsSyncMode() === 'word';
+      btn.setAttribute('aria-pressed', isWordOn ? 'true' : 'false');
+      btn.title = isWordOn
+        ? 'Пословная синхронизация включена (нажмите для режима строчек)'
+        : 'Включен режим только строчек (нажмите для пословной синхронизации)';
+      if (label) label.textContent = isWordOn ? 'По словам' : 'Строчки';
+    }
+    window.syncKaraokeWordSyncBtn = syncKaraokeWordSyncBtn;
+
+    const lyricsWordToggleBtn = document.getElementById('lyrics-word-sync-toggle');
+    if (lyricsWordToggleBtn) {
+      lyricsWordToggleBtn.addEventListener('click', () => {
+        const nextMode = getLyricsSyncMode() === 'word' ? 'lines' : 'word';
+        try { localStorage.setItem('oumusic_lyrics_sync_mode', nextMode); } catch (e) {}
+        document.querySelectorAll('[data-lyric-sync-mode]').forEach((chip) => {
+          chip.classList.toggle('active', chip.getAttribute('data-lyric-sync-mode') === nextMode);
+        });
+        syncKaraokeWordSyncBtn(currentTrack);
+        if (currentTrack && typeof loadLyrics === 'function') {
+          loadLyrics(currentTrack.lyricsText || currentTrack.lrcText || '', currentTrack);
+        }
+        showToast(nextMode === 'word' ? 'Включена пословная синхронизация' : 'Режим караоке: только строчки');
+      });
+    }
+
     // Sync Karaoke screen when track changes
     async function updateKaraokeTrackUI(track) {
       if (!track) return;
@@ -7640,6 +7736,7 @@
       if (artistEl) artistEl.textContent = track.artist || 'Исполнитель';
       if (explicitBadge) explicitBadge.style.display = (track.isExplicit || track.explicit) ? 'inline-block' : 'none';
       syncKaraokeInstrumentalBtn(track);
+      syncKaraokeWordSyncBtn(track);
 
       // Reset lyrics scroll container to top for new track
       const lyricsContainer = document.getElementById('lyrics-scroll-container');

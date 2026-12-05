@@ -811,15 +811,15 @@
   font-family: var(--font-family-ys), -apple-system, BlinkMacSystemFont, "Montserrat", sans-serif !important;
   font-size: 2.25rem !important;
   font-weight: 800 !important;
-  color: rgba(255, 255, 255, 0.24) !important;
-  opacity: 0.34 !important;
+  color: rgba(255, 255, 255, 0.22) !important;
+  opacity: 0.26 !important;
   cursor: pointer;
-  padding: 8px 18px;
+  padding: 10px 26px 10px 18px;
   border-radius: 16px;
   contain: layout style;
-  transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1), transform 0.56s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1), transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), background 0.38s ease, box-shadow 0.38s ease !important;
   line-height: 1.32 !important;
-  letter-spacing: -0.4px;
+  letter-spacing: -0.35px;
   user-select: text;
   -webkit-user-select: text;
   text-align: left;
@@ -834,8 +834,8 @@
 }
 
 [data-theme="light"] .lyric-line {
-  color: rgba(0, 0, 0, 0.24) !important;
-  opacity: 0.36 !important;
+  color: rgba(0, 0, 0, 0.20) !important;
+  opacity: 0.28 !important;
 }
 
 /* Past lines: smooth GPU fade out & float upwards, revealed when user scrolls */
@@ -848,34 +848,34 @@
 
 /* When user is actively scrolling manually with mousewheel or touch, past lines smoothly reappear */
 .lyrics-scroll-container.user-scrolling .lyric-line.past {
-  opacity: 0.36 !important;
+  opacity: 0.34 !important;
   transform: translate3d(0, 0, 0) scale(0.985) !important;
   pointer-events: auto;
 }
 
-/* Level 2: Line immediately below active - uniform weight, brighter, smooth ease */
+/* Level 2: Line immediately below active - uniform weight, visibly dimmer than active priority line */
 .lyric-line.near-1 {
-  color: rgba(255, 255, 255, 0.68) !important;
-  opacity: 0.74 !important;
+  color: rgba(255, 255, 255, 0.44) !important;
+  opacity: 0.48 !important;
   font-size: 2.25rem !important;
   font-weight: 800 !important;
-  transform: translate3d(0, 0, 0) scale(1.0) !important;
+  transform: translate3d(0, 0, 0) scale(0.99) !important;
   text-shadow: none !important;
   will-change: transform, opacity;
 }
 
 [data-theme="light"] .lyric-line.near-1 {
-  color: rgba(0, 0, 0, 0.62) !important;
-  opacity: 0.74 !important;
+  color: rgba(0, 0, 0, 0.40) !important;
+  opacity: 0.48 !important;
 }
 
-/* Level 1: Main Active Line - Pure crisp White, GPU scale without text-shadow repaint lag */
+/* Level 1: Main Active Line - Clear priority over surrounding lines without clipping right edge */
 .lyric-line.active {
   color: #FFFFFF !important;
   font-weight: 800 !important;
   font-size: 2.25rem !important;
   opacity: 1.0 !important;
-  transform: translate3d(0, 0, 0) scale(1.04) !important;
+  transform: translate3d(0, 0, 0) scale(1.02) !important;
   text-shadow: none !important;
   will-change: transform, opacity;
 }
@@ -885,16 +885,20 @@
   text-shadow: none !important;
 }
 
-/* Word-by-Word Karaoke Highlighting */
+/* Word-by-Word Karaoke Highlighting: line priority aura + fluid spring word lift */
 .lyric-line.word-synced-line .karaoke-word {
   display: inline-block;
-  white-space: pre-wrap;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
-  will-change: transform, background-position;
+  letter-spacing: -0.2px;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center bottom;
+  transition: transform 0.28s cubic-bezier(0.22, 1.32, 0.36, 1), filter 0.24s ease, opacity 0.22s ease;
+  will-change: transform, filter;
 }
 
 .lyric-line.active.word-synced-line {
-  color: rgba(255, 255, 255, 0.4) !important;
+  color: rgba(255, 255, 255, 0.62) !important;
+  background: radial-gradient(ellipse at 22% 50%, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.025) 65%, transparent 96%);
+  box-shadow: none;
 }
 
 .lyric-line.active.word-synced-line .karaoke-word {
@@ -905,22 +909,25 @@
     90deg,
     #FFFFFF 0%,
     #FFFFFF var(--word-pct, 0%),
-    rgba(255, 255, 255, 0.38) calc(var(--word-pct, 0%) + 8%),
-    rgba(255, 255, 255, 0.38) 100%
+    rgba(255, 255, 255, 0.56) calc(var(--word-pct, 0%) + 6%),
+    rgba(255, 255, 255, 0.56) 100%
   );
 }
 
 .lyric-line.active.word-synced-line .karaoke-word.word-singing {
-  transform: translate3d(0, -1.5px, 0) scale(1.03);
-  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.22));
+  transform: translate3d(0, -4.5px, 0) scale(1.035);
+  filter: drop-shadow(0 4px 14px rgba(255, 255, 255, 0.65));
 }
 
 .lyric-line.active.word-synced-line .karaoke-word.word-done {
   transform: translate3d(0, 0, 0) scale(1);
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.22));
 }
 
 [data-theme="light"] .lyric-line.active.word-synced-line {
-  color: rgba(17, 17, 22, 0.32) !important;
+  color: rgba(17, 17, 22, 0.50) !important;
+  background: radial-gradient(ellipse at 22% 50%, rgba(0, 0, 0, 0.065) 0%, rgba(0, 0, 0, 0.02) 65%, transparent 96%);
+  box-shadow: none;
 }
 
 [data-theme="light"] .lyric-line.active.word-synced-line .karaoke-word {
@@ -928,9 +935,61 @@
     90deg,
     #111116 0%,
     #111116 var(--word-pct, 0%),
-    rgba(17, 17, 22, 0.3) calc(var(--word-pct, 0%) + 8%),
-    rgba(17, 17, 22, 0.3) 100%
+    rgba(17, 17, 22, 0.46) calc(var(--word-pct, 0%) + 6%),
+    rgba(17, 17, 22, 0.46) 100%
   );
+}
+
+[data-theme="light"] .lyric-line.active.word-synced-line .karaoke-word.word-singing {
+  filter: drop-shadow(0 3px 10px rgba(17, 17, 22, 0.30));
+}
+
+/* Word Synced Quick Pill in Karaoke Top Bar */
+.karaoke-word-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 6px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.2s ease, opacity 0.2s ease, box-shadow 0.25s ease, background 0.25s ease;
+  backdrop-filter: blur(12px);
+}
+
+.karaoke-word-sync-pill[aria-pressed="true"] {
+  background: linear-gradient(90deg, rgba(252, 211, 77, 0.94) 0%, rgba(244, 114, 182, 0.94) 52%, rgba(168, 85, 247, 0.96) 100%);
+  color: #141225;
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 2px 14px rgba(244, 114, 182, 0.36);
+}
+
+.karaoke-word-sync-pill:hover {
+  transform: translateY(-1px);
+}
+
+.karaoke-word-sync-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 900;
+  background: rgba(20, 18, 37, 0.16);
+  color: inherit;
+}
+
+.karaoke-word-sync-pill[aria-pressed="false"] .karaoke-word-sync-badge {
+  background: linear-gradient(135deg, #FCD34D 0%, #F472B6 52%, #A855F7 100%);
+  color: #141225;
 }
 
 .lyric-line:hover {
@@ -1771,31 +1830,54 @@
     pointer-events: auto;
   }
 
-  /* Near-1: Line below active - uniform weight, brighter, zero line jumps */
+  /* Near-1: Line below active - uniform weight, visibly dimmer than active priority line */
   .lyric-line.near-1 {
     font-size: 1.72rem !important;
     font-weight: 800 !important;
-    color: rgba(255, 255, 255, 0.68) !important;
-    opacity: 0.74 !important;
-    transform: translate3d(0, 0, 0) scale(1.0) !important;
+    color: rgba(255, 255, 255, 0.44) !important;
+    opacity: 0.48 !important;
+    transform: translate3d(0, 0, 0) scale(0.99) !important;
     text-shadow: none !important;
     will-change: transform, opacity;
   }
 
   [data-theme="light"] .lyric-line.near-1 {
-    color: rgba(0, 0, 0, 0.62) !important;
-    opacity: 0.74 !important;
+    color: rgba(0, 0, 0, 0.40) !important;
+    opacity: 0.48 !important;
   }
 
-  /* Active Line: Pure White, uniform weight, fluid GPU scale without repaint shadow */
+  /* Active Line: Clear priority, uniform weight, fluid GPU scale without right/left edge clipping */
   .lyric-line.active {
     font-size: 1.72rem !important;
     font-weight: 800 !important;
     color: #FFFFFF !important;
     opacity: 1.0 !important;
-    transform: translate3d(0, 0, 0) scale(1.04) !important;
+    transform: translate3d(0, 0, 0) scale(1.02) !important;
     text-shadow: none !important;
     will-change: transform, opacity;
+  }
+
+  .lyric-line.active.word-synced-line {
+    background: radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 70%, transparent 98%);
+    box-shadow: none;
+  }
+
+  [data-theme="light"] .lyric-line.active.word-synced-line {
+    background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.055) 0%, rgba(0, 0, 0, 0.015) 70%, transparent 98%);
+    box-shadow: none;
+  }
+
+  .karaoke-word-sync-pill {
+    padding: 4px 8px 4px 4px;
+    font-size: 0.68rem;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .karaoke-word-sync-badge {
+    width: 17px;
+    height: 17px;
+    font-size: 0.62rem;
   }
 
   [data-theme="light"] .lyric-line.active {
