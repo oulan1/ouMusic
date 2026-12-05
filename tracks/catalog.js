@@ -24,13 +24,14 @@ window.__TRACKS_CATALOG__ = [
     "hasInstrumental": true,
     "hasStudioInstrumental": true,
     "aiFact": "Мощный коллаб от semmmyq и shinra с перегруженным басом, гипнотическим сэмплом и давящей ночной атмосферой. Идеальный саундтрек для ночной поездки, который качает с первых секунд и не отпускает до самого финала.",
-    "size": 15300529,
+    "size": 15361820,
     "updatedAt": "2026-11-16T19:34:13.109062+00:00",
     "storageRepo": "oulan1/music-1",
     "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/semmmyq%2C_shinra_untitled.jpg",
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/semmmyq%2C%20shinra%20-%20untitled.oump3",
     "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/semmmyq%2C%20shinra%20-%20untitled.oump3",
-    "releaseYear": 2021
+    "releaseYear": 2021,
+    "hasWordSync": true
   },
   {
     "id": "sqwore_barry_dylan",
@@ -125,9 +126,10 @@ window.__TRACKS_CATALOG__ = [
     "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/villian%2C_madk1d_%D0%B4%D0%B8%D0%BD%D0%B0%D1%81%D1%82%D0%B8%D1%8F.jpg",
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/VILLIAN%2C%20madk1d%20-%20%D0%94%D0%98%D0%9D%D0%90%D0%A1%D0%A2%D0%98%D0%AF.oump3",
     "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/VILLIAN%2C%20madk1d%20-%20%D0%94%D0%98%D0%9D%D0%90%D0%A1%D0%A2%D0%98%D0%AF.oump3",
-    "size": 10070501,
+    "size": 10126810,
     "updatedAt": "2026-11-19T15:32:38.565970+00:00",
-    "releaseYear": 2026
+    "releaseYear": 2026,
+    "hasWordSync": true
   },
   {
     "id": "космонавтов_нет_баночка_с_окурками",
@@ -159,8 +161,9 @@ window.__TRACKS_CATALOG__ = [
     "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/%D0%BA%D0%BE%D1%81%D0%BC%D0%BE%D0%BD%D0%B0%D0%B2%D1%82%D0%BE%D0%B2_%D0%BD%D0%B5%D1%82_%D0%B1%D0%B0%D0%BD%D0%BE%D1%87%D0%BA%D0%B0_%D1%81_%D0%BE%D0%BA%D1%83%D1%80%D0%BA%D0%B0%D0%BC%D0%B8.jpg",
     "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/%D0%9A%D0%9E%D0%A1%D0%9C%D0%9E%D0%9D%D0%90%D0%92%D0%A2%D0%9E%D0%92%20%D0%9D%D0%95%D0%A2%20-%20%D0%B1%D0%B0%D0%BD%D0%BE%D1%87%D0%BA%D0%B0%20%D1%81%20%D0%BE%D0%BA%D1%83%D1%80%D0%BA%D0%B0%D0%BC%D0%B8.oump3",
     "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/%D0%9A%D0%9E%D0%A1%D0%9C%D0%9E%D0%9D%D0%90%D0%92%D0%A2%D0%9E%D0%92%20%D0%9D%D0%95%D0%A2%20-%20%D0%B1%D0%B0%D0%BD%D0%BE%D1%87%D0%BA%D0%B0%20%D1%81%20%D0%BE%D0%BA%D1%83%D1%80%D0%BA%D0%B0%D0%BC%D0%B8.oump3",
-    "size": 13058324,
+    "size": 13101611,
     "updatedAt": "2026-11-28T09:29:02.631244+00:00",
-    "releaseYear": 2020
+    "releaseYear": 2020,
+    "hasWordSync": true
   }
 ];

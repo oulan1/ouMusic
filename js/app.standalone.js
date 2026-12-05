@@ -3495,10 +3495,10 @@
     const candidates = getTrackFetchUrls(track);
     if (!candidates || candidates.length === 0) return null;
 
-    // 1. Check persistent browser CacheStorage first (1-3ms disk hit)
+    // 1. Check persistent browser CacheStorage first (1-3ms disk hit, ignore outdated byte size)
     for (const url of candidates) {
       const cachedBuf = await getFromAudioCache(url);
-      if (cachedBuf) {
+      if (cachedBuf && (!track.size || cachedBuf.byteLength === track.size)) {
         return { buffer: cachedBuf, url };
       }
     }
@@ -3510,11 +3510,11 @@
     if (sortedUrls.length === 0) return null;
 
     // Fast staggered fetch: start primary CDN; if no header in 650ms, start mirrors concurrently
-    const tryFetch = async (url, timeoutMs) => {
+    const tryFetch = async (url, timeoutMs, cacheMode = 'force-cache') => {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        const res = await fetch(url, { signal: ctrl.signal, cache: 'force-cache' });
+        const res = await fetch(url, { signal: ctrl.signal, cache: cacheMode });
         clearTimeout(timer);
         if (res && res.ok) {
           return { res, url };
@@ -3551,11 +3551,29 @@
     }
 
     if (winner && winner.res && winner.res.ok) {
-      const buf = await winner.res.arrayBuffer();
-      if (winner.url) {
-        putToAudioCache(winner.url, buf.slice(0)).catch(() => {});
+      let buf = await winner.res.arrayBuffer();
+      let finalUrl = winner.url;
+
+      // If CDN served an outdated cached byte length compared to catalog track.size, fetch fresh mirror
+      if (track.size && buf.byteLength !== track.size) {
+        for (const altUrl of sortedUrls) {
+          if (altUrl === winner.url) continue;
+          const altRes = await tryFetch(altUrl, 7000, 'reload');
+          if (altRes && altRes.res && altRes.res.ok) {
+            const altBuf = await altRes.res.arrayBuffer();
+            if (altBuf && altBuf.byteLength === track.size) {
+              buf = altBuf;
+              finalUrl = altUrl;
+              break;
+            }
+          }
+        }
       }
-      return { buffer: buf, url: winner.url };
+
+      if (finalUrl && (!track.size || buf.byteLength === track.size)) {
+        putToAudioCache(finalUrl, buf.slice(0)).catch(() => {});
+      }
+      return { buffer: buf, url: finalUrl };
     }
 
     return null;
@@ -3912,7 +3930,15 @@
       track.hasWordSync = true;
     }
     if (data.coverBlob && !track.coverUrl?.startsWith('blob:')) {
-      try { track.coverUrl = URL.createObjectURL(data.coverBlob); } catch (e) {}
+      try {
+        track.coverUrl = URL.createObjectURL(data.coverBlob);
+        document.querySelectorAll('#mini-cover-img, #fs-cover-img, #lyrics-cover-img, #lyrics-bottom-cover').forEach((img) => {
+          img.src = track.coverUrl;
+        });
+        if (typeof window.applyKaraokeAmbientBackground === 'function') {
+          window.applyKaraokeAmbientBackground(track);
+        }
+      } catch (e) {}
     }
     if (data.lyricsText) track.lyricsText = data.lyricsText;
     if (data.meta) {
@@ -6666,7 +6692,7 @@
     const preservePosition = !!(opts && opts.preservePosition);
     const container = document.getElementById('lyrics-scroll-container');
     currentParsedLyrics = parseLRC(lrcText);
-    const trackWords = (track && Array.isArray(track.wordSyncData) && track.wordSyncData.length > 0)
+    const trackWords = (track && Array.isArray(track.wordSyncData) && track.wordSyncData.length > 0 && track.wordSyncData.some((l) => Array.isArray(l.words) && l.words.length > 0))
       ? track.wordSyncData
       : [];
     const wantWordMode = getLyricsSyncMode() === 'word';
@@ -7657,27 +7683,9 @@
       }
 
       // Dynamic ambient color palette sampled from cover (matching Yandex Music style)
-      try {
-        const domHex = await extractCoverDominantColor(currentTrack.coverUrl || currentTrack.thumbBase64);
-        let r = 18, g = 60, b = 85; // default rich deep teal/petrol blue
-        if (domHex && domHex.startsWith('#')) {
-          let h = domHex.replace('#', '');
-          if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-          r = parseInt(h.substring(0, 2), 16) || r;
-          g = parseInt(h.substring(2, 4), 16) || g;
-          b = parseInt(h.substring(4, 6), 16) || b;
-        }
-        // Full-screen vertical linear + ambient radial blend: covers 100% of mobile display without cutting off in middle
-        const fullCoverBg = `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, 0.95) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, 0.96) 45%, #0C0D12 85%, #08090C 100%)`;
-        if (overlay) {
-          overlay.style.background = fullCoverBg;
-        }
-        const backdrop = document.getElementById('lyrics-glow-backdrop');
-        if (backdrop) {
-          backdrop.style.background = `radial-gradient(circle at 35% 25%, rgba(${r}, ${g}, ${b}, 0.35) 0%, transparent 70%)`;
-        }
-        // Keep close chevron clean frosted glass without muddy color tinting
-      } catch (e) {}
+      if (typeof applyKaraokeAmbientBackground === 'function') {
+        await applyKaraokeAmbientBackground(currentTrack);
+      }
 
       try { history.pushState({ modal: 'karaoke' }, ''); } catch (e) {}
       overlay?.classList.add('active');
@@ -7766,6 +7774,34 @@
       });
     }
 
+    async function applyKaraokeAmbientBackground(track) {
+      const targetTrack = track || currentTrack;
+      if (!targetTrack) return;
+      const overlayEl = document.getElementById('lyrics-overlay');
+      const backdropEl = document.getElementById('lyrics-glow-backdrop');
+      if (!overlayEl && !backdropEl) return;
+      try {
+        const domHex = await extractCoverDominantColor(targetTrack.coverUrl || targetTrack.thumbBase64);
+        if (!currentTrack || currentTrack.id !== targetTrack.id) return;
+        let r = 18, g = 60, b = 85;
+        if (domHex && domHex.startsWith('#')) {
+          let h = domHex.replace('#', '');
+          if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+          r = parseInt(h.substring(0, 2), 16) || r;
+          g = parseInt(h.substring(2, 4), 16) || g;
+          b = parseInt(h.substring(4, 6), 16) || b;
+        }
+        const fullCoverBg = `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, 0.95) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, 0.96) 45%, #0C0D12 85%, #08090C 100%)`;
+        if (overlayEl) {
+          overlayEl.style.background = fullCoverBg;
+        }
+        if (backdropEl) {
+          backdropEl.style.background = `radial-gradient(circle at 35% 25%, rgba(${r}, ${g}, ${b}, 0.35) 0%, transparent 70%)`;
+        }
+      } catch (e) {}
+    }
+    window.applyKaraokeAmbientBackground = applyKaraokeAmbientBackground;
+
     // Sync Karaoke screen when track changes
     async function updateKaraokeTrackUI(track) {
       if (!track) return;
@@ -7803,16 +7839,8 @@
       const lrc = track.lyricsText || track.lrcText || (off && (off.lyricsText || off.lrcText)) || '';
       loadLyrics(lrc, track);
 
-      // Re-extract ambient tint
-      try {
-        const domHex = await extractCoverDominantColor(track.coverUrl || track.thumbBase64);
-        if (domHex) {
-          const bg = document.getElementById('lyrics-glow-backdrop');
-          if (bg) {
-            bg.style.background = `radial-gradient(circle at 30% 40%, ${domHex}88 0%, rgba(139, 92, 246, 0.25) 45%, transparent 75%)`;
-          }
-        }
-      } catch (e) {}
+      // Update Karaoke overlay + backdrop colors immediately when track switches in-place
+      await applyKaraokeAmbientBackground(track);
     }
     window.updateKaraokeTrackUI = updateKaraokeTrackUI;
 
@@ -7884,12 +7912,12 @@
 
     ctrlPrev?.addEventListener('click', (e) => {
       e.stopPropagation();
-      playPreviousTrack();
+      if (typeof window.playPrevTrack === 'function') window.playPrevTrack();
     });
 
     ctrlNext?.addEventListener('click', (e) => {
       e.stopPropagation();
-      playNextTrack();
+      if (typeof window.playNextTrack === 'function') window.playNextTrack();
     });
 
     // Update play icon in karaoke cover overlay on play state change
