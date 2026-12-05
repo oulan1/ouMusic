@@ -6662,7 +6662,9 @@
     container.addEventListener('mousedown', onUserInteraction);
   }
 
-  function loadLyrics(lrcText, track) {
+  function loadLyrics(lrcText, track, opts = {}) {
+    const preservePosition = !!(opts && opts.preservePosition);
+    const container = document.getElementById('lyrics-scroll-container');
     currentParsedLyrics = parseLRC(lrcText);
     const trackWords = (track && Array.isArray(track.wordSyncData) && track.wordSyncData.length > 0)
       ? track.wordSyncData
@@ -6673,6 +6675,22 @@
     if (typeof syncKaraokeWordSyncBtn === 'function') {
       syncKaraokeWordSyncBtn(track);
     }
+
+    if (preservePosition && container) {
+      container.classList.add('lyrics-mode-switching');
+      renderLyricsDisplay({ preservePosition: true });
+      registerLyricsScrollListener();
+      if (engine.audioElement) {
+        updateActiveLyric(engine.audioElement.currentTime || 0, true, { instantScroll: true });
+      }
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          container.classList.remove('lyrics-mode-switching');
+        });
+      });
+      return;
+    }
+
     renderLyricsDisplay();
     registerLyricsScrollListener();
     if (engine.audioElement) {
@@ -6681,7 +6699,8 @@
   }
   window.loadLyrics = loadLyrics;
 
-  function renderLyricsDisplay() {
+  function renderLyricsDisplay(opts = {}) {
+    const preservePosition = !!(opts && opts.preservePosition);
     const container = document.getElementById('lyrics-scroll-container');
     if (!container) return;
     cancelLyricsSmoothScroll();
@@ -6691,7 +6710,9 @@
     }
     window.isLyricsUserScrolling = false;
     container.classList.remove('user-scrolling');
-    container.scrollTop = 0;
+    if (!preservePosition) {
+      container.scrollTop = 0;
+    }
     container.innerHTML = '';
     cachedLyricElements = [];
     cachedWordSpanGroups = [];
@@ -6819,21 +6840,30 @@
       const dur = Math.max(0.05, w.endSec - w.startSec);
       if (currentTime >= w.endSec) {
         w.el.style.setProperty('--word-pct', '100%');
+        w.el.style.setProperty('--word-start', '100%');
+        w.el.style.setProperty('--word-end', '100%');
         w.el.classList.add('word-done');
         w.el.classList.remove('word-singing');
       } else if (currentTime <= w.startSec) {
         w.el.style.setProperty('--word-pct', '0%');
+        w.el.style.setProperty('--word-start', '0%');
+        w.el.style.setProperty('--word-end', '0%');
         w.el.classList.remove('word-done', 'word-singing');
       } else {
         const pct = Math.max(0, Math.min(100, ((currentTime - w.startSec) / dur) * 100));
+        const softStart = pct > 0 ? Math.max(0, pct - 5) : 0;
+        const softEnd = pct > 0 ? Math.min(100, pct + 4) : 0;
         w.el.style.setProperty('--word-pct', `${pct.toFixed(1)}%`);
+        w.el.style.setProperty('--word-start', `${softStart.toFixed(1)}%`);
+        w.el.style.setProperty('--word-end', `${softEnd.toFixed(1)}%`);
         w.el.classList.remove('word-done');
         w.el.classList.add('word-singing');
       }
     }
   }
 
-  function updateActiveLyric(currentTime, forceScroll = false) {
+  function updateActiveLyric(currentTime, forceScroll = false, opts = {}) {
+    const instantScroll = !!(opts && opts.instantScroll);
     const activeList = isActiveLyricsWordMode
       ? currentWordSyncedLyrics.map((w) => ({ time: w.startSec, text: w.text }))
       : currentParsedLyrics;
@@ -6879,7 +6909,12 @@
           applyLyricStateAt(i, 0);
         }
         if (!window.isLyricsUserScrolling || forceScroll) {
-          smoothScrollLyricsTo(container, 0);
+          if (instantScroll) {
+            cancelLyricsSmoothScroll();
+            container.scrollTop = 0;
+          } else {
+            smoothScrollLyricsTo(container, 0);
+          }
         }
         if (typeof updateOUMusicRPC === 'function') {
           updateOUMusicRPC({ currentLyric: '', currentTime: currentTime });
@@ -6934,7 +6969,15 @@
 
       if ((!window.isLyricsUserScrolling || forceScroll) && cachedLyricElements[newIdx]) {
         const targetY = getLyricTargetScrollY(container, cachedLyricElements[newIdx]);
-        smoothScrollLyricsTo(container, targetY);
+        if (instantScroll) {
+          cancelLyricsSmoothScroll();
+          const prevBehavior = container.style.scrollBehavior;
+          container.style.scrollBehavior = 'auto';
+          container.scrollTop = targetY;
+          container.style.scrollBehavior = prevBehavior;
+        } else {
+          smoothScrollLyricsTo(container, targetY);
+        }
       }
     }
 
@@ -7717,7 +7760,7 @@
         });
         syncKaraokeWordSyncBtn(currentTrack);
         if (currentTrack && typeof loadLyrics === 'function') {
-          loadLyrics(currentTrack.lyricsText || currentTrack.lrcText || '', currentTrack);
+          loadLyrics(currentTrack.lyricsText || currentTrack.lrcText || '', currentTrack, { preservePosition: true });
         }
         showToast(nextMode === 'word' ? 'Включена пословная синхронизация' : 'Режим караоке: только строчки');
       });
@@ -8858,7 +8901,7 @@
         const mode = b.getAttribute('data-lyric-sync-mode') || 'word';
         try { localStorage.setItem('oumusic_lyrics_sync_mode', mode); } catch (e) {}
         if (currentTrack && typeof loadLyrics === 'function') {
-          loadLyrics(currentTrack.lyricsText || currentTrack.lrcText || '', currentTrack);
+          loadLyrics(currentTrack.lyricsText || currentTrack.lrcText || '', currentTrack, { preservePosition: true });
         }
         showToast(mode === 'word' ? 'Включена пословная синхронизация (при наличии)' : 'Режим караоке: только строчки');
       });
