@@ -214,14 +214,30 @@
   margin-top: 2px;
 }
 
-.track-artist a {
+.track-artist a,
+.artist-inline-link {
   color: inherit;
   text-decoration: none;
+  cursor: pointer;
+  transition: color 0.18s ease, opacity 0.18s ease;
 }
 
-.track-artist a:hover {
+.track-artist a:hover,
+.artist-inline-link:hover {
   text-decoration: underline;
   color: var(--md-sys-color-primary);
+}
+
+.recap-artist-link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: opacity 0.18s ease, text-decoration-color 0.18s ease;
+}
+
+.recap-artist-link:hover {
+  text-decoration: underline;
+  opacity: 0.92;
 }
 
 .track-actions {

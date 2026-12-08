@@ -26,7 +26,7 @@
     const clean = String(rawArtist || '').trim();
     if (!clean) return [];
     const parts = clean
-      .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)
+      .split(/\s*(?:,|;|&|\bfeat\.?\b|\bft\.?\b)\s*/i)
       .map((s) => s.trim())
       .filter(Boolean);
     const seen = new Set();
@@ -39,6 +39,23 @@
       }
     });
     return out.length > 0 ? out : [clean];
+  }
+
+  function renderArtistLinksHtml(rawArtist, linkClass = 'artist-inline-link', fallbackText = 'Неизвестный исполнитель') {
+    const artists = splitArtistNames(rawArtist);
+    if (artists.length === 0) return escapeHtml(fallbackText);
+    return artists
+      .map((name) => `<a class="${linkClass}" href="#artist=${encodeURIComponent(name)}">${escapeHtml(name)}</a>`)
+      .join(', ');
+  }
+
+  function findVerifiedArtistRecord(rawArtist) {
+    const artists = splitArtistNames(rawArtist);
+    for (const a of artists) {
+      const rec = verifiedArtists.get(a.toLowerCase());
+      if (rec) return rec;
+    }
+    return null;
   }
 
   /* ==========================================================================
@@ -994,6 +1011,9 @@
           if (!isCurrentDeck()) return;
           this._lastPlayTickMs = Date.now();
           if (typeof window.setPlayerBufferingState === 'function') window.setPlayerBufferingState(false);
+          if (typeof window.updateWaveCardInfo === 'function' && this.currentTrack) {
+            window.updateWaveCardInfo(this.currentTrack);
+          }
         });
         deck.addEventListener('canplay', () => {
           if (!isCurrentDeck()) return;
@@ -2021,8 +2041,10 @@
 
   function isArtistVerified(name) {
     if (!name) return false;
-    const a = verifiedArtists.get(name.trim().toLowerCase());
-    return a ? a.verified : false;
+    return splitArtistNames(name).some((part) => {
+      const a = verifiedArtists.get(part.toLowerCase());
+      return !!(a && a.verified);
+    });
   }
 
   /* ==========================================================================
@@ -2041,24 +2063,21 @@
 
   // Global Click Delegator for Artist Links & Profile Navigation Everywhere
   document.addEventListener('click', (e) => {
-    // 1. Artist link clicked anywhere (track rows, player, etc.)
-    const artistLink = e.target.closest('a[href^="#artist="], #fs-artist');
+    // 1. Artist link clicked anywhere (track rows, player, karaoke, wave, WRAPPED stories, etc.)
+    const artistLink = e.target.closest('a[href^="#artist="]');
     if (artistLink) {
       e.preventDefault();
       e.stopPropagation();
-      let name = '';
-      if (artistLink.id === 'fs-artist') {
-        name = currentTrack?.artist || artistLink.textContent || '';
-      } else {
-        const href = artistLink.getAttribute('href') || '';
-        name = decodeURIComponent(href.slice(8));
-      }
-      if (name) {
+      const href = artistLink.getAttribute('href') || '';
+      const rawName = decodeURIComponent(href.slice(8));
+      const cleanName = splitArtistNames(rawName)[0] || rawName.trim();
+      if (cleanName) {
+        if (typeof window.closeRecapStories === 'function') window.closeRecapStories();
         document.getElementById('fullscreen-player')?.classList.remove('active');
         document.getElementById('lyrics-overlay')?.classList.remove('active');
-        renderArtistScreen(name);
-        navigateTo('artist', false);
-        window.location.hash = 'artist=' + encodeURIComponent(name);
+        document.getElementById('track-options-backdrop')?.classList.remove('active');
+        document.getElementById('track-options-sheet')?.classList.remove('active');
+        openArtistProfile(cleanName);
       }
       return;
     }
@@ -2745,10 +2764,7 @@
     row.setAttribute('data-track-id', track.id);
 
     const isVer = isArtistVerified(track.artist);
-    const artists = (track.artist || 'Неизвестный исполнитель').split(',').map((a) => a.trim());
-    const artistsHtml = artists
-      .map((a) => `<span>${a}</span>`)
-      .join(', ');
+    const artistsHtml = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Неизвестный исполнитель');
 
     const coverSrc = getTrackCoverUrl(track);
     row.innerHTML = `
@@ -2832,10 +2848,8 @@
     if (currentSearchTab === 'artists') {
       const artistMap = new Map();
       visibleTracks.forEach((t) => {
-        const fullArtist = (t.artist || '').trim();
-        if (!fullArtist) return;
-        const splits = fullArtist.split(',').map(s => s.trim()).filter(Boolean);
-        splits.forEach(art => {
+        const splits = splitArtistNames(t.artist);
+        splits.forEach((art) => {
           if (!artistMap.has(art)) {
             artistMap.set(art, []);
           }
@@ -4008,21 +4022,25 @@
     document.querySelectorAll('#mini-title, #fs-title').forEach((el) => {
       el.textContent = track.title || 'Трек';
     });
-    document.querySelectorAll('#mini-artist, #fs-artist').forEach((el) => {
+    document.querySelectorAll('#mini-artist').forEach((el) => {
       el.textContent = track.artist || 'Артист';
     });
+    const fsArtistEl = document.getElementById('fs-artist');
+    if (fsArtistEl) {
+      fsArtistEl.innerHTML = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Артист');
+    }
     document.querySelectorAll('#mini-cover-img, #fs-cover-img, #lyrics-cover-img').forEach((img) => {
       img.src = track.coverUrl || track.thumbBase64 || 'assets/oumusic.png';
     });
     const lyrTitle = document.getElementById('lyrics-track-title');
     const lyrArtist = document.getElementById('lyrics-track-artist');
     if (lyrTitle) lyrTitle.textContent = track.title || 'Трек';
-    if (lyrArtist) lyrArtist.textContent = track.artist || 'Артист';
+    if (lyrArtist) lyrArtist.innerHTML = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Артист');
 
     const waveTitle = document.getElementById('wave-track-title') || document.getElementById('wave-np-title');
     const waveArtist = document.getElementById('wave-track-artist') || document.getElementById('wave-np-artist');
     if (waveTitle) waveTitle.textContent = track.title || 'Трек';
-    if (waveArtist) waveArtist.textContent = track.artist || 'Артист';
+    if (waveArtist) waveArtist.innerHTML = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Артист');
 
     // Explicit badges
     const isExp = !!(track.isExplicit || track.explicit);
@@ -4034,7 +4052,7 @@
     if (lyrExp) lyrExp.style.display = isExp ? 'inline-flex' : 'none';
 
     // Modern Artist Avatar in Fullscreen Player (Screenshot 2)
-    const artistRecord = verifiedArtists.get((track.artist || '').trim().toLowerCase());
+    const artistRecord = findVerifiedArtistRecord(track.artist);
     const fsArtistAvatar = document.getElementById('fs-artist-avatar-img');
     if (fsArtistAvatar) {
       fsArtistAvatar.src = (artistRecord && (artistRecord.avatar || artistRecord.avatarUrl)) || SVG_ARTIST_AVATAR;
@@ -4047,7 +4065,7 @@
     const lyrBotExp = document.getElementById('lyrics-bottom-exp');
     if (lyrBotCover) lyrBotCover.src = track.coverUrl || track.thumbBase64 || 'assets/oumusic.png';
     if (lyrBotTitle) lyrBotTitle.textContent = track.title || 'Трек';
-    if (lyrBotArtist) lyrBotArtist.textContent = track.artist || 'Исполнитель';
+    if (lyrBotArtist) lyrBotArtist.innerHTML = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Исполнитель');
     if (lyrBotExp) lyrBotExp.style.display = isExp ? 'inline-flex' : 'none';
 
     // Hide share on local tracks
@@ -4715,35 +4733,44 @@
       }
     });
 
-    // Artist Row & Header clicks -> Open Artist Page directly (Closes player & smooth navigation)
-    const handleArtistNavigation = () => {
+    // Artist Row & Header clicks -> Open single Artist Page directly (never combined "a, b")
+    const handleArtistNavigation = (e) => {
+      if (e && e.target && e.target.closest('a[href^="#artist="]')) return;
       const t = selectedSheetTrack || currentTrack;
       if (t && t.artist) {
-        closeSheet();
-        openArtistProfile(t.artist);
+        const primaryArtist = splitArtistNames(t.artist)[0];
+        if (primaryArtist) {
+          closeSheet();
+          openArtistProfile(primaryArtist);
+        }
       }
     };
     document.getElementById('sheet-artist-row')?.addEventListener('click', handleArtistNavigation);
     document.getElementById('sheet-artist-name')?.addEventListener('click', (e) => {
+      if (e.target.closest('a[href^="#artist="]')) return;
       e.stopPropagation();
-      handleArtistNavigation();
+      handleArtistNavigation(e);
     });
     document.getElementById('sheet-artist-avatar')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      handleArtistNavigation();
+      handleArtistNavigation(e);
     });
     document.getElementById('sheet-track-header-row')?.addEventListener('click', (e) => {
-      if (e.target.closest('#close-track-options-btn')) return;
-      handleArtistNavigation();
+      if (e.target.closest('#close-track-options-btn') || e.target.closest('a[href^="#artist="]')) return;
+      handleArtistNavigation(e);
     });
-    document.getElementById('player-artist-pill')?.addEventListener('click', () => {
+    document.getElementById('player-artist-pill')?.addEventListener('click', (e) => {
+      if (e.target.closest('a[href^="#artist="]')) return;
       if (currentTrack && currentTrack.artist) {
-        openArtistProfile(currentTrack.artist);
+        const primaryArtist = splitArtistNames(currentTrack.artist)[0];
+        if (primaryArtist) openArtistProfile(primaryArtist);
       }
     });
-    document.getElementById('fs-artist')?.addEventListener('click', () => {
+    document.getElementById('fs-artist')?.addEventListener('click', (e) => {
+      if (e.target.closest('a[href^="#artist="]')) return;
       if (currentTrack && currentTrack.artist) {
-        openArtistProfile(currentTrack.artist);
+        const primaryArtist = splitArtistNames(currentTrack.artist)[0];
+        if (primaryArtist) openArtistProfile(primaryArtist);
       }
     });
 
@@ -5193,12 +5220,12 @@
     if (durEl) durEl.textContent = formatSec(track.duration || 0);
 
     // Populate Artist Row (Screenshot 3)
-    const artistRecord = verifiedArtists.get((track.artist || '').trim().toLowerCase());
+    const artistRecord = findVerifiedArtistRecord(track.artist);
     const avatarEl = document.getElementById('sheet-artist-avatar');
     const artistNameEl = document.getElementById('sheet-artist-name');
     const ageBadge = document.getElementById('sheet-age-badge');
     if (avatarEl) avatarEl.src = (artistRecord && (artistRecord.avatar || artistRecord.avatarUrl)) || SVG_ARTIST_AVATAR;
-    if (artistNameEl) artistNameEl.textContent = track.artist || 'Исполнитель';
+    if (artistNameEl) artistNameEl.innerHTML = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Исполнитель');
     if (ageBadge) ageBadge.style.display = (track.isExplicit || track.explicit) ? 'block' : 'none';
 
     // Update Action Chips
@@ -5699,6 +5726,15 @@
     let currentAITrackId = null;
     let aiThinkingTimeout = null;
 
+    let completedWaveAiTrackId = null;
+
+    function clearWaveAiTimers() {
+      if (window._aiThinkingTimers) {
+        window._aiThinkingTimers.forEach((t) => clearTimeout(t));
+      }
+      window._aiThinkingTimers = [];
+    }
+
     function updateWaveCardInfo(track) {
       const titleEl = document.getElementById('wave-track-title') || document.getElementById('wave-np-title');
       const artistEl = document.getElementById('wave-track-artist') || document.getElementById('wave-np-artist');
@@ -5707,22 +5743,39 @@
 
       if (track) {
         if (titleEl) titleEl.textContent = track.title || 'Без названия';
-        if (artistEl) artistEl.textContent = track.artist || 'Неизвестный исполнитель';
+        if (artistEl) artistEl.innerHTML = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Неизвестный исполнитель');
 
         if (aiBox) {
+          const trackId = track.id || track.src || (track.title + track.artist);
+          const isActuallyPlaying = !!(
+            engine &&
+            engine.audioElement &&
+            !engine.audioElement.paused &&
+            !engine._isSwitchingTrack &&
+            engine.currentTrack &&
+            engine.currentTrack.id === track.id
+          );
+
+          // Do not start or reveal AI comment until the track genuinely starts playing!
+          if (!isActuallyPlaying) {
+            if (currentAITrackId !== trackId || completedWaveAiTrackId !== trackId) {
+              clearWaveAiTimers();
+              currentAITrackId = null;
+              completedWaveAiTrackId = null;
+              aiBox.style.display = 'none';
+            }
+            return;
+          }
+
           aiBox.style.display = 'flex';
 
-          const trackId = track.id || track.src || (track.title + track.artist);
-          // If this is a newly selected track, show realistic randomized 4-6s thinking sequence
+          // Playback actually started for a new track -> run randomized 4-6s thinking sequence
           if (trackId !== currentAITrackId) {
             currentAITrackId = trackId;
-            if (window._aiThinkingTimers) {
-              window._aiThinkingTimers.forEach(t => clearTimeout(t));
-            }
-            window._aiThinkingTimers = [];
+            completedWaveAiTrackId = null;
+            clearWaveAiTimers();
 
             if (aiTextEl) {
-              // Randomized thinking duration between 4000ms and 6000ms
               const totalDuration = 4000 + Math.random() * 2000;
               const steps = [
                 'Думает.',
@@ -5733,6 +5786,7 @@
               ];
               aiTextEl.textContent = steps[0];
               aiTextEl.classList.add('thinking');
+              aiTextEl.style.opacity = '1';
 
               window._aiThinkingTimers.push(setTimeout(() => {
                 if (trackId === currentAITrackId) aiTextEl.textContent = steps[1];
@@ -5756,6 +5810,7 @@
                 aiTextEl.style.opacity = '0';
 
                 setTimeout(() => {
+                  if (trackId !== currentAITrackId) return;
                   if (track.aiFact && track.aiFact.trim()) {
                     aiTextEl.textContent = track.aiFact.trim();
                   } else {
@@ -5769,16 +5824,17 @@
                     ];
                     aiTextEl.textContent = comments[Math.floor(Math.random() * comments.length)];
                   }
+                  completedWaveAiTrackId = trackId;
                   aiTextEl.style.opacity = '1';
                 }, 140);
               }, Math.round(totalDuration)));
             }
           }
-          // If same track (e.g. paused / resumed), keep current comment visible!
         }
       } else {
-        // No track selected at all -> hide comment completely
+        clearWaveAiTimers();
         currentAITrackId = null;
+        completedWaveAiTrackId = null;
         if (titleEl) titleEl.textContent = 'Не играет';
         if (artistEl) artistEl.textContent = 'Выберите параметры и нажмите Старт';
         if (aiBox) {
@@ -7664,7 +7720,7 @@
 
       if (coverImg) coverImg.src = currentTrack.coverUrl || currentTrack.thumbBase64 || 'assets/oumusic.png';
       if (titleEl) titleEl.textContent = currentTrack.title || 'Трек';
-      if (artistEl) artistEl.textContent = currentTrack.artist || 'Артист';
+      if (artistEl) artistEl.innerHTML = renderArtistLinksHtml(currentTrack.artist, 'artist-inline-link', 'Артист');
       if (typeof syncKaraokeInstrumentalBtn === 'function') syncKaraokeInstrumentalBtn(currentTrack);
       if (typeof syncKaraokeWordSyncBtn === 'function') syncKaraokeWordSyncBtn(currentTrack);
 
@@ -7812,7 +7868,7 @@
 
       if (coverImg) coverImg.src = track.coverUrl || track.thumbBase64 || 'assets/oumusic.png';
       if (titleEl) titleEl.textContent = track.title || 'Трек';
-      if (artistEl) artistEl.textContent = track.artist || 'Исполнитель';
+      if (artistEl) artistEl.innerHTML = renderArtistLinksHtml(track.artist, 'artist-inline-link', 'Исполнитель');
       if (explicitBadge) explicitBadge.style.display = (track.isExplicit || track.explicit) ? 'inline-block' : 'none';
       syncKaraokeInstrumentalBtn(track);
       syncKaraokeWordSyncBtn(track);
@@ -8935,28 +8991,77 @@
       });
     });
 
-    // Accent Color System & Custom Palette Picker
-    function applyAccentColor(colorHex, isAdaptive = false) {
-      window.applyAccentColor = applyAccentColor;
-      if (!colorHex) return;
-      const root = document.documentElement;
-      root.style.setProperty('--md-sys-color-primary', colorHex);
-      root.style.setProperty('--glow-accent', colorHex);
+    // Accent Color System & Custom Palette Picker (with smooth 60 FPS RGB morphing in adaptive mode)
+    let currentAccentRgb = null;
+    let accentTransitionRafId = null;
 
-      let hex = colorHex.replace('#', '');
+    function parseHexToRgb(hexInput) {
+      let hex = String(hexInput || '#8B5CF6').replace('#', '').trim();
       if (hex.length === 3) hex = hex.split('').map((c) => c + c).join('');
       const pr = parseInt(hex.substring(0, 2), 16);
       const pg = parseInt(hex.substring(2, 4), 16);
       const pb = parseInt(hex.substring(4, 6), 16);
-      const r = Number.isNaN(pr) ? 139 : pr;
-      const g = Number.isNaN(pg) ? 92 : pg;
-      const b = Number.isNaN(pb) ? 246 : pb;
+      return {
+        r: Number.isNaN(pr) ? 139 : pr,
+        g: Number.isNaN(pg) ? 92 : pg,
+        b: Number.isNaN(pb) ? 246 : pb
+      };
+    }
 
+    function applyAccentRgbFrame(r, g, b, cssColorValue) {
+      const root = document.documentElement;
+      const colorVal = cssColorValue || `rgb(${r}, ${g}, ${b})`;
+      root.style.setProperty('--md-sys-color-primary', colorVal);
+      root.style.setProperty('--glow-accent', colorVal);
       root.style.setProperty('--md-sys-color-primary-container', `rgba(${r}, ${g}, ${b}, 0.28)`);
       root.style.setProperty('--md-sys-color-on-primary-container', `rgba(${Math.min(255, r + 60)}, ${Math.min(255, g + 60)}, ${Math.min(255, b + 60)}, 1)`);
       root.style.setProperty('--glow-color-1', `rgba(${r}, ${g}, ${b}, 0.45)`);
       if (window.syncSpectrumColors) window.syncSpectrumColors();
       if (window.syncWaveColors) window.syncWaveColors(r, g, b);
+    }
+
+    function applyAccentColor(colorHex, isAdaptive = false) {
+      window.applyAccentColor = applyAccentColor;
+      if (!colorHex) return;
+
+      const targetRgb = parseHexToRgb(colorHex);
+      if (accentTransitionRafId) {
+        cancelAnimationFrame(accentTransitionRafId);
+        accentTransitionRafId = null;
+      }
+
+      const shouldAnimate = !!(
+        currentAccentRgb &&
+        (currentAccentRgb.r !== targetRgb.r || currentAccentRgb.g !== targetRgb.g || currentAccentRgb.b !== targetRgb.b) &&
+        (isAdaptive || localStorage.getItem('oumusic_accent_adaptive') === 'true')
+      );
+
+      if (shouldAnimate) {
+        const fromRgb = { ...currentAccentRgb };
+        const durationMs = 900;
+        const startTs = performance.now();
+        const tick = (now) => {
+          const t = Math.min(1, (now - startTs) / durationMs);
+          const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          const r = Math.round(fromRgb.r + (targetRgb.r - fromRgb.r) * eased);
+          const g = Math.round(fromRgb.g + (targetRgb.g - fromRgb.g) * eased);
+          const b = Math.round(fromRgb.b + (targetRgb.b - fromRgb.b) * eased);
+          currentAccentRgb = { r, g, b };
+          if (t < 1) {
+            applyAccentRgbFrame(r, g, b, `rgb(${r}, ${g}, ${b})`);
+            accentTransitionRafId = requestAnimationFrame(tick);
+          } else {
+            currentAccentRgb = { ...targetRgb };
+            applyAccentRgbFrame(targetRgb.r, targetRgb.g, targetRgb.b, colorHex);
+            accentTransitionRafId = null;
+          }
+        };
+        accentTransitionRafId = requestAnimationFrame(tick);
+      } else {
+        currentAccentRgb = { ...targetRgb };
+        applyAccentRgbFrame(targetRgb.r, targetRgb.g, targetRgb.b, colorHex);
+      }
+
       if (window.updateMobileNavPill) window.updateMobileNavPill();
 
       try {
@@ -9535,7 +9640,8 @@
 
   /* Artist Screen */
   async function renderArtistScreen(artistName) {
-    const clean = artistName.trim();
+    const clean = splitArtistNames(artistName)[0] || String(artistName || '').trim();
+    if (!clean) return;
     document.getElementById('artist-name-title').textContent = clean;
     const isVer = isArtistVerified(clean);
     const verBadge = document.getElementById('artist-verified-badge');
@@ -9583,8 +9689,9 @@
       }
     }
 
+    const artistLower = clean.toLowerCase();
     const artistTracks = getVisibleCatalogTracks().filter((t) => {
-      return (t.artist || '').toLowerCase().includes(clean.toLowerCase());
+      return splitArtistNames(t.artist).some((a) => a.toLowerCase() === artistLower);
     });
 
     // Monthly listens counter inside vertical banner bottom blur
@@ -9597,7 +9704,8 @@
         const artistTrackIds = new Set(artistTracks.map((t) => t.id));
         hist.forEach((h) => {
           const ts = h.playedAt ? new Date(h.playedAt).getTime() : 0;
-          if (ts >= monthCutoff && (artistTrackIds.has(h.trackId) || (h.artist || '').toLowerCase().includes(clean.toLowerCase()))) {
+          const matchesHistArtist = splitArtistNames(h.artist).some((a) => a.toLowerCase() === artistLower);
+          if (ts >= monthCutoff && (artistTrackIds.has(h.trackId) || matchesHistArtist)) {
             monthlyListens += 1;
           }
         });
@@ -9652,7 +9760,7 @@
             <img class="artist-new-release-cover" src="${cov}" alt="" loading="lazy">
             <div class="artist-new-release-meta">
               <div class="artist-new-release-title">${escapeHtml(tr.title || 'Без названия')}</div>
-              <div class="artist-new-release-sub">${escapeHtml(tr.artist || clean)}${yrBadge}</div>
+              <div class="artist-new-release-sub">${renderArtistLinksHtml(tr.artist || clean, 'artist-inline-link', clean)}${yrBadge}</div>
             </div>
           `;
           item.addEventListener('click', () => {
@@ -9698,10 +9806,10 @@
   window.renderArtistScreen = renderArtistScreen;
 
   function openArtistProfile(artistName) {
-    if (!artistName) return;
-    renderArtistScreen(artistName);
+    const clean = splitArtistNames(artistName)[0] || String(artistName || '').trim();
+    if (!clean) return;
+    renderArtistScreen(clean);
     navigateTo('artist', false);
-    const clean = artistName.trim();
     if (window.location.hash !== `#artist=${encodeURIComponent(clean)}`) {
       window.location.hash = `artist=${encodeURIComponent(clean)}`;
     }
@@ -10822,7 +10930,7 @@
         </div>
         <div class="track-info">
           <div class="track-title" style="font-size: 0.85rem;">${t.title || 'Трек'}</div>
-          <div class="track-artist" style="font-size: 0.75rem;">${t.artist || 'Артист'}</div>
+          <div class="track-artist" style="font-size: 0.75rem;">${renderArtistLinksHtml(t.artist, 'artist-inline-link', 'Артист')}</div>
         </div>
       `;
       r.addEventListener('click', () => {
@@ -10916,6 +11024,8 @@
           else eraLabel = '2020-е';
         }
         eraCounts.set(eraLabel, (eraCounts.get(eraLabel) || 0) + 1);
+      } else if (h.artist) {
+        addArtistPlay(h.artist, 1);
       }
     });
 
@@ -11388,11 +11498,18 @@
 
   async function renderRecapSlide(idx) {
     recapSlide = Math.max(0, Math.min(RECAP_TOTAL_SLIDES - 1, idx));
+    const cardShell = document.getElementById('recap-card-container');
     const content = document.getElementById('recap-story-content');
     const barsWrap = document.getElementById('recap-progress-bars');
     const bgEl = document.getElementById('recap-story-bg');
     const shapesEl = document.getElementById('recap-story-shapes');
     if (!content) return;
+
+    if (cardShell) {
+      cardShell.classList.remove('recap-bg-animating');
+      void cardShell.offsetWidth;
+      cardShell.classList.add('recap-bg-animating');
+    }
 
     if (barsWrap) {
       if (barsWrap.children.length !== RECAP_TOTAL_SLIDES) {
@@ -11465,7 +11582,7 @@
           </div>
           <div class="recap-sub-headline recap-stagger" style="animation-delay:0.24s;">${escapeHtml(data.topTrack.title || '')}</div>
           <div class="recap-stagger" style="animation-delay:0.32s; font-size: 1rem; color: rgba(255,255,255,0.78); margin-top: 4px; font-weight: 600;">
-            ${escapeHtml(data.topTrack.artist || '')}
+            ${renderArtistLinksHtml(data.topTrack.artist, 'recap-artist-link', '')}
           </div>
           <div class="recap-fact-pill recap-stagger" style="animation-delay:0.4s;">
             Звучал на повторе ${data.topTrackCount} раз
@@ -11483,7 +11600,7 @@
                 <img class="recap-list-cover" src="${tr.coverUrl || tr.thumbBase64 || 'assets/oumusic.png'}" alt="">
                 <div style="flex:1;min-width:0;">
                   <div style="font-weight:800;font-size:0.9rem;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(tr.title || '')}</div>
-                  <div style="font-size:0.78rem;color:rgba(255,255,255,0.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(tr.artist || '')}</div>
+                  <div style="font-size:0.78rem;color:rgba(255,255,255,0.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${renderArtistLinksHtml(tr.artist, 'recap-artist-link', '')}</div>
                 </div>
                 <span style="font-size:0.76rem;font-weight:800;color:#FDE047;flex-shrink:0;">${tr.playCount || 1}x</span>
               </div>
@@ -11503,7 +11620,7 @@
             <img class="recap-list-cover" src="${yCov}" alt="" style="width:54px;height:54px;">
             <div style="flex:1;min-width:0;">
               <div style="font-weight:800;font-size:0.94rem;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(yTr?.title || '')}</div>
-              <div style="font-size:0.8rem;color:rgba(255,255,255,0.75);">${escapeHtml(yTr?.artist || '')} · ${escapeHtml(yrText)}</div>
+              <div style="font-size:0.8rem;color:rgba(255,255,255,0.75);">${renderArtistLinksHtml(yTr?.artist, 'recap-artist-link', '')} · ${escapeHtml(yrText)}</div>
             </div>
           </div>
           <div class="recap-fact-pill recap-stagger" style="animation-delay:0.34s;">
@@ -11542,12 +11659,14 @@
           <div class="recap-stagger" style="animation-delay:0.12s; margin:10px auto 12px auto; width:132px; height:132px; border-radius:50%; overflow:hidden; border:3px solid #FDE047; box-shadow:0 14px 36px rgba(0,0,0,0.55);">
             <img src="${topACov}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">
           </div>
-          <div class="recap-sub-headline recap-stagger" style="animation-delay:0.2s;">${escapeHtml(topA.name)}</div>
+          <div class="recap-sub-headline recap-stagger" style="animation-delay:0.2s;">
+            ${renderArtistLinksHtml(topA.name, 'recap-artist-link', 'Артист')}
+          </div>
           <div style="margin-top: 14px;">
             ${(data.topArtists || []).slice(1, 5).map((a, idxA) => `
               <div class="recap-list-card recap-stagger" style="animation-delay:${0.26 + idxA * 0.06}s; padding: 7px 12px;">
                 <span class="recap-rank-num">#${idxA + 2}</span>
-                <span style="font-weight:750;font-size:0.88rem;color:#FFF;">${escapeHtml(a.name)}</span>
+                <span style="font-weight:750;font-size:0.88rem;color:#FFF;">${renderArtistLinksHtml(a.name, 'recap-artist-link', 'Артист')}</span>
               </div>
             `).join('')}
           </div>
@@ -11561,8 +11680,8 @@
             ${data.timeFormatted} в музыке
           </div>
           <div class="recap-list-card recap-stagger" style="animation-delay:0.22s; margin-top: 18px; flex-direction: column; align-items: stretch; gap: 6px; padding: 14px 16px;">
-            <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Трек года: <strong style="color:#FFF;">${escapeHtml(data.topTrack?.title || '')}</strong></div>
-            <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Артист года: <strong style="color:#FFF;">${escapeHtml(data.topArtist || '')}</strong></div>
+            <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Трек года: <strong style="color:#FFF;">${escapeHtml(data.topTrack?.title || '')}</strong> · ${renderArtistLinksHtml(data.topTrack?.artist, 'recap-artist-link', '')}</div>
+            <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Артист года: <strong style="color:#FFF;">${renderArtistLinksHtml(data.topArtist, 'recap-artist-link', '')}</strong></div>
             <div style="font-size:0.86rem;color:rgba(255,255,255,0.85);">Эпоха: <strong style="color:#FDE047;">${escapeHtml(data.topEra)}</strong> · ${escapeHtml(data.topGenre)}</div>
           </div>
           <div class="recap-fact-pill recap-stagger" style="animation-delay:0.32s;">

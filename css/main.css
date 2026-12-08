@@ -1516,8 +1516,118 @@ html, body {
   position: absolute;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
   transition: background 0.7s cubic-bezier(0.22, 1, 0.36, 1);
   background: linear-gradient(155deg, #5B21B6 0%, #3B0764 52%, #090612 100%);
+}
+
+.recap-bg-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(42px);
+  pointer-events: none;
+  will-change: transform, opacity;
+  opacity: 0.42;
+}
+
+.recap-bg-orb.orb-1 {
+  width: 260px;
+  height: 260px;
+  top: -60px;
+  right: -50px;
+  background: radial-gradient(circle, rgba(244, 114, 182, 0.65) 0%, rgba(244, 114, 182, 0) 70%);
+}
+
+.recap-bg-orb.orb-2 {
+  width: 300px;
+  height: 300px;
+  bottom: -70px;
+  left: -80px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.55) 0%, rgba(56, 189, 248, 0) 70%);
+}
+
+.recap-bg-orb.orb-3 {
+  width: 220px;
+  height: 220px;
+  top: 42%;
+  left: 32%;
+  background: radial-gradient(circle, rgba(250, 204, 21, 0.42) 0%, rgba(250, 204, 21, 0) 70%);
+}
+
+.recap-stories-shell.recap-bg-animating .recap-bg-orb.orb-1 {
+  animation: recapOrbSettle1 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.recap-stories-shell.recap-bg-animating .recap-bg-orb.orb-2 {
+  animation: recapOrbSettle2 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.recap-stories-shell.recap-bg-animating .recap-bg-orb.orb-3 {
+  animation: recapOrbSettle3 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.recap-stories-shell.recap-bg-animating .recap-story-shapes {
+  animation: recapShapesSettle 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes recapOrbSettle1 {
+  0% {
+    opacity: 0.25;
+    transform: translate3d(-90px, 85px, 0) scale(1.38);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translate3d(24px, -18px, 0) scale(1.08);
+  }
+  100% {
+    opacity: 0.44;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes recapOrbSettle2 {
+  0% {
+    opacity: 0.22;
+    transform: translate3d(100px, -95px, 0) scale(1.35);
+  }
+  55% {
+    opacity: 0.68;
+    transform: translate3d(-20px, 16px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 0.42;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes recapOrbSettle3 {
+  0% {
+    opacity: 0.14;
+    transform: translate3d(-45px, -55px, 0) scale(0.65);
+  }
+  55% {
+    opacity: 0.56;
+    transform: translate3d(18px, 14px, 0) scale(1.18);
+  }
+  100% {
+    opacity: 0.32;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes recapShapesSettle {
+  0% {
+    opacity: 0.08;
+    transform: scale(1.22) rotate(-14deg);
+  }
+  60% {
+    opacity: 0.42;
+    transform: scale(1.02) rotate(2deg);
+  }
+  100% {
+    opacity: 0.28;
+    transform: scale(1) rotate(0deg);
+  }
 }
 
 .recap-story-shapes {
@@ -1526,6 +1636,7 @@ html, body {
   z-index: 1;
   pointer-events: none;
   opacity: 0.28;
+  will-change: transform, opacity;
   transition: opacity 0.45s ease;
 }
 
