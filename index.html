@@ -26,15 +26,16 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="ouMusic — прогрессивный музыкальный сервис на веб-движке M-Core">
   <title>ouMusic</title>
+  <script src="js/core/version.js?v=2.7.63"></script>
 
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="assets/oumusic.png">
 
   <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=2.7.62">
-  <link rel="stylesheet" href="css/main.css?v=2.7.62">
-  <link rel="stylesheet" href="css/components.css?v=2.7.62">
-  <link rel="stylesheet" href="css/player.css?v=2.7.62">
+  <link rel="stylesheet" href="css/tokens.css?v=2.7.63">
+  <link rel="stylesheet" href="css/main.css?v=2.7.63">
+  <link rel="stylesheet" href="css/components.css?v=2.7.63">
+  <link rel="stylesheet" href="css/player.css?v=2.7.63">
 
   <!-- Local JSZip bundle for 100% offline & fast .oump3/.oulist packaging, with CDN fallback -->
   <script src="js/vendor/jszip.min.js"></script>
@@ -1088,6 +1089,50 @@
                 <button class="chip active" data-lyric-sync-mode="word" type="button">Строчки + по словам (Word Sync)</button>
               </div>
             </div>
+
+            <!-- Desktop Karaoke Background Transparency + Live Embedded Preview -->
+            <div class="karaoke-opacity-setting desktop-only-setting" id="karaoke-opacity-setting-box" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08);">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span style="font-size: 0.88rem; font-weight: 600;">Прозрачность фона караоке</span>
+                  <span class="karaoke-pc-badge">ПК</span>
+                </div>
+                <span id="karaoke-transparency-value" style="font-size: 0.85rem; font-weight: 700; color: var(--md-sys-color-primary); font-variant-numeric: tabular-nums;">15%</span>
+              </div>
+
+              <!-- Embedded Live Preview Stage -->
+              <div class="karaoke-opacity-preview-stage" id="karaoke-opacity-preview-stage" aria-label="Предпросмотр прозрачности караоке">
+                <div class="karaoke-preview-player-layer">
+                  <div class="karaoke-preview-mini-caption">СЕЙЧАС ИГРАЕТ</div>
+                  <div class="karaoke-preview-wave-wrap">
+                    <canvas id="karaoke-preview-waves-canvas" width="260" height="260"></canvas>
+                    <img id="karaoke-preview-bg-cover" src="assets/oumusic.png" alt="Player Preview" class="karaoke-preview-bg-cover">
+                  </div>
+                </div>
+                <div class="karaoke-preview-tint-layer" id="karaoke-preview-tint-layer"></div>
+                <div class="karaoke-preview-content">
+                  <div class="karaoke-preview-left">
+                    <img id="karaoke-preview-fg-cover" src="assets/oumusic.png" alt="Cover Preview" class="karaoke-preview-fg-cover">
+                    <div class="karaoke-preview-track-name" id="karaoke-preview-track-title">Barry Dylan</div>
+                    <div class="karaoke-preview-track-artist" id="karaoke-preview-track-artist">Sqwore</div>
+                  </div>
+                  <div class="karaoke-preview-lyrics">
+                    <div class="karaoke-preview-line past">Жалко, что ты не пришла</div>
+                    <div class="karaoke-preview-line active">А я ждал, но ничё, нам и так, вроде, было круто</div>
+                    <div class="karaoke-preview-line next">Хоть и ехал с надеждой на то</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="m3-slider-group" style="margin-top: 12px; margin-bottom: 0;">
+                <input type="range" id="karaoke-transparency-slider" class="m3-range-input" min="0" max="80" step="1" value="15" aria-label="Прозрачность фона караоке">
+                <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--md-sys-color-outline); margin-top: 5px;">
+                  <span>0% (Плотный)</span>
+                  <span>15% (По умолчанию)</span>
+                  <span>80% (Максимум)</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Sound Engine M-Core Settings -->
@@ -1199,7 +1244,7 @@
               </button>
             </div>
             <div style="font-size: 0.75rem; color: var(--md-sys-color-outline); margin-top: 14px;">
-              Версия: <span id="app-version-label">2.7.57</span> • Разработчик: oulan1
+              Версия: <span id="app-version-label" data-app-version>2.7.63</span> • Разработчик: oulan1
             </div>
           </div>
 
@@ -1304,7 +1349,7 @@
               Создано компанией <span style="color: var(--md-sys-color-primary); font-weight: 800;">ouForge™</span> в 2026 году
             </div>
             <div style="font-size: 0.75rem; margin-top: 6px; opacity: 0.65;">
-              Версия 2.7.61 • All Rights Reserved
+              Версия <span id="app-footer-version-label" data-app-version>2.7.63</span> • All Rights Reserved
             </div>
           </div>
         </section>
@@ -2223,7 +2268,7 @@
   <!-- MODAL: M-CORE ARCHITECTURE DOCS -->
   <div class="dialog-backdrop" id="mcore-docs-dialog" style="display: none;">
     <div class="dialog-card" style="max-width: 600px;">
-      <div class="dialog-title">Архитектура движка M-Core</div>
+      <div class="dialog-title">Архитектура движка M-Core <span class="badge-beta" style="font-size: 0.72rem; margin-left: 8px; vertical-align: middle;">v<span id="mcore-docs-version-label" data-app-version>2.7.63</span></span></div>
       <div class="dialog-content" style="font-size: 0.88rem; line-height: 1.6; max-height: 60vh; overflow-y: auto;">
         <p><strong>M-Core (Music Core)</strong> — это проприетарный высокопроизводительный клиентский движок воспроизведения и обработки звука на базе гибридной цепочки <code>&lt;audio&gt;</code> и Web Audio API.</p>
         <br>
@@ -2884,8 +2929,8 @@
   <!-- Universal Standalone Script: runs on file://, http:// and https:// without CORS blocks -->
   <script src="js/vendor/qrcode.min.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
-  <script src="js/core/sync.js?v=2.7.62"></script>
-  <script src="tracks/catalog.js?v=2.7.62"></script>
-  <script src="js/app.standalone.js?v=2.7.62"></script>
+  <script src="js/core/sync.js?v=2.7.63"></script>
+  <script src="tracks/catalog.js?v=2.7.63"></script>
+  <script src="js/app.standalone.js?v=2.7.63"></script>
 </body>
 </html>

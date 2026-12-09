@@ -1,4 +1,7 @@
-const CACHE_NAME = 'oumusic-shell-v2.7.62-r1';
+try {
+  importScripts('./js/core/version.js');
+} catch (e) {}
+const CACHE_NAME = (typeof self !== 'undefined' && self.OUMUSIC_CACHE_NAME) || 'oumusic-shell-v2.7.63-r1';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -7,6 +10,7 @@ const APP_SHELL_ASSETS = [
   './artists.txt',
   './tracks/catalog.json',
   './tracks/catalog.js',
+  './js/core/version.js',
   './assets/fonts/YSMusic-HeadlineBold.ttf',
   './assets/icons.svg',
   './assets/oumusic.png',

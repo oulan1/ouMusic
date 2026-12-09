@@ -3872,6 +3872,9 @@
     if (typeof window.updateKaraokeTrackUI === 'function') {
       window.updateKaraokeTrackUI(track);
     }
+    if (typeof window.syncKaraokeOpacityPreview === 'function') {
+      window.syncKaraokeOpacityPreview();
+    }
 
     // Immediately zero progress bars and reset time labels to new track duration
     const scrubber = document.getElementById('fs-scrubber');
@@ -5303,13 +5306,14 @@
       if (now && now - lastCoverRenderTime < minInterval) return;
       lastCoverRenderTime = now || 0;
 
-      // Only draw when fullscreen player is active; pause behind opaque mobile karaoke, keep animating behind PC translucent karaoke
+      // Only draw when fullscreen player is active; pause behind opaque mobile or 0% PC karaoke, keep animating behind translucent PC karaoke
       if (!fsPlayer || !fsPlayer.classList.contains('active')) {
         return;
       }
       const lyricsOverlay = document.getElementById('lyrics-overlay');
       const isLyricsOpen = !!(lyricsOverlay && lyricsOverlay.classList.contains('active'));
-      if (isLyricsOpen && window.innerWidth <= 860) {
+      const desktopPct = typeof window.getKaraokeTransparencyPct === 'function' ? window.getKaraokeTransparencyPct() : 15;
+      if (isLyricsOpen && (window.innerWidth <= 860 || desktopPct <= 0)) {
         return;
       }
       if (document.hidden) {
@@ -5516,7 +5520,8 @@
         if (fsPlayer && fsPlayer.classList.contains('active')) {
           return;
         }
-        if (lyricsOverlay && lyricsOverlay.classList.contains('active') && window.innerWidth <= 860) {
+        const desktopPct = typeof window.getKaraokeTransparencyPct === 'function' ? window.getKaraokeTransparencyPct() : 15;
+        if (lyricsOverlay && lyricsOverlay.classList.contains('active') && (window.innerWidth <= 860 || desktopPct <= 0)) {
           return;
         }
 
@@ -7721,6 +7726,29 @@
     }
   }
 
+  function getKaraokeTransparencyPct() {
+    try {
+      const raw = localStorage.getItem('oumusic_karaoke_transparency');
+      if (raw !== null) {
+        const val = parseInt(raw, 10);
+        if (!Number.isNaN(val)) return Math.max(0, Math.min(80, val));
+      }
+    } catch (e) {}
+    return 15;
+  }
+  window.getKaraokeTransparencyPct = getKaraokeTransparencyPct;
+
+  function buildKaraokeAmbientGradient(r, g, b, transparencyPct, translucentEnabled = true) {
+    const pct = translucentEnabled ? Math.max(0, Math.min(80, Number(transparencyPct) || 0)) : 0;
+    const t = pct / 100;
+    const a1 = +(Math.max(0.20, Math.min(1, 1 - t))).toFixed(3);
+    const a2 = +(Math.max(0.28, Math.min(1, 1 - t * 0.78))).toFixed(3);
+    const a3 = +(Math.max(0.38, Math.min(1, 1 - t * 0.45))).toFixed(3);
+    const a4 = +(Math.max(0.48, Math.min(1, 1 - t * 0.28))).toFixed(3);
+    return `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, ${a1}) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, ${a2}) 48%, rgba(12, 13, 18, ${a3}) 85%, rgba(8, 9, 12, ${a4}) 100%)`;
+  }
+  window.buildKaraokeAmbientGradient = buildKaraokeAmbientGradient;
+
   function initLyricsUI() {
     const overlay = document.getElementById('lyrics-overlay');
     const fsOpenBtn = document.getElementById('fs-open-lyrics-btn');
@@ -7865,8 +7893,9 @@
         const fsActive = !!document.getElementById('fullscreen-player')?.classList.contains('active');
         const waveActive = !!document.getElementById('screen-wave')?.classList.contains('active');
         const keepTranslucentWaveLayer = window.innerWidth > 860 && (fsActive || waveActive);
+        const transparencyPct = getKaraokeTransparencyPct();
         const fullCoverBg = keepTranslucentWaveLayer
-          ? `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, 0.84) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, 0.88) 48%, rgba(12, 13, 18, 0.93) 85%, rgba(8, 9, 12, 0.96) 100%)`
+          ? buildKaraokeAmbientGradient(r, g, b, transparencyPct, true)
           : `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, 0.95) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, 0.96) 45%, #0C0D12 85%, #08090C 100%)`;
         if (overlayEl) {
           overlayEl.style.background = fullCoverBg;
@@ -9011,6 +9040,159 @@
       });
     });
 
+    // Desktop Karaoke Transparency Slider + Live Embedded Preview
+    const karaokeSlider = document.getElementById('karaoke-transparency-slider');
+    const karaokeValLabel = document.getElementById('karaoke-transparency-value');
+    const karaokeTintLayer = document.getElementById('karaoke-preview-tint-layer');
+    const karaokeWavesCanvas = document.getElementById('karaoke-preview-waves-canvas');
+    let previewWaveR = 139;
+    let previewWaveG = 92;
+    let previewWaveB = 246;
+
+    function updateKaraokeSliderVisuals(pct) {
+      const clamped = Math.max(0, Math.min(80, Number(pct) || 0));
+      if (karaokeSlider) {
+        karaokeSlider.value = String(clamped);
+        karaokeSlider.style.setProperty('--range-progress', `${(clamped / 80) * 100}%`);
+      }
+      if (karaokeValLabel) {
+        karaokeValLabel.textContent = `${clamped}%`;
+      }
+      if (karaokeTintLayer) {
+        karaokeTintLayer.style.background = buildKaraokeAmbientGradient(previewWaveR, previewWaveG, previewWaveB, clamped, true);
+      }
+    }
+
+    async function syncKaraokeOpacityPreview() {
+      const sampleTrack =
+        (typeof currentTrack !== 'undefined' && currentTrack) ||
+        (Array.isArray(catalogTracks) && catalogTracks.length > 0 ? catalogTracks[0] : null);
+      const bgCov = document.getElementById('karaoke-preview-bg-cover');
+      const fgCov = document.getElementById('karaoke-preview-fg-cover');
+      const titleEl = document.getElementById('karaoke-preview-track-title');
+      const artistEl = document.getElementById('karaoke-preview-track-artist');
+
+      const src = (sampleTrack && (sampleTrack.coverUrl || sampleTrack.thumbBase64)) || 'assets/oumusic.png';
+      if (bgCov) bgCov.src = src;
+      if (fgCov) fgCov.src = src;
+      if (titleEl && sampleTrack) titleEl.textContent = sampleTrack.title || 'Barry Dylan';
+      if (artistEl && sampleTrack) artistEl.textContent = splitArtistNames(sampleTrack.artist).join(', ') || 'Sqwore';
+
+      const pct = getKaraokeTransparencyPct();
+      updateKaraokeSliderVisuals(pct);
+
+      if (sampleTrack && typeof extractCoverDominantColor === 'function') {
+        try {
+          const hex = await extractCoverDominantColor(src);
+          const rgb = parseHexToRgb(hex || '#8B5CF6');
+          previewWaveR = rgb.r;
+          previewWaveG = rgb.g;
+          previewWaveB = rgb.b;
+          updateKaraokeSliderVisuals(getKaraokeTransparencyPct());
+        } catch (e) {}
+      }
+    }
+    window.syncKaraokeOpacityPreview = syncKaraokeOpacityPreview;
+
+    if (karaokeSlider) {
+      updateKaraokeSliderVisuals(getKaraokeTransparencyPct());
+      karaokeSlider.addEventListener('input', () => {
+        const val = Math.max(0, Math.min(80, parseInt(karaokeSlider.value, 10) || 0));
+        try { localStorage.setItem('oumusic_karaoke_transparency', String(val)); } catch (e) {}
+        updateKaraokeSliderVisuals(val);
+        if (document.getElementById('lyrics-overlay')?.classList.contains('active') && typeof window.applyKaraokeAmbientBackground === 'function') {
+          window.applyKaraokeAmbientBackground(currentTrack);
+        }
+      });
+    }
+
+    if (karaokeWavesCanvas) {
+      const pCtx = karaokeWavesCanvas.getContext('2d');
+      let pTime = 0;
+      let pFreqData = null;
+      let lastPreviewFrame = 0;
+      let previewWaveTime = 0;
+
+      window._karaokePreviewWaveState = {
+        get waveTime() { return previewWaveTime; }
+      };
+
+      function drawKaraokePreviewWaves(now) {
+        requestAnimationFrame(drawKaraokePreviewWaves);
+        if (now && now - lastPreviewFrame < 24) return;
+        lastPreviewFrame = now || 0;
+
+        const settingsEl = document.getElementById('screen-settings');
+        if (
+          !settingsEl ||
+          !settingsEl.classList.contains('active') ||
+          settingsEl.getAttribute('data-active-tab') !== 'appearance' ||
+          window.innerWidth <= 860 ||
+          document.hidden
+        ) {
+          return;
+        }
+
+        const w = karaokeWavesCanvas.width;
+        const h = karaokeWavesCanvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const baseR = 52;
+        pCtx.clearRect(0, 0, w, h);
+
+        let liveAmp = 0;
+        if (engine.analyserNode && engine.isPlaying) {
+          if (!pFreqData || pFreqData.length !== engine.analyserNode.frequencyBinCount) {
+            pFreqData = new Uint8Array(engine.analyserNode.frequencyBinCount);
+          }
+          engine.analyserNode.getByteFrequencyData(pFreqData);
+          let sum = 0;
+          for (let i = 1; i <= 24; i++) sum += pFreqData[i];
+          liveAmp = sum / 24 / 255;
+        }
+
+        pTime += 0.035 + liveAmp * 0.04;
+        previewWaveTime = pTime;
+        const amp = Math.max(liveAmp, 0.34 + 0.14 * Math.sin(pTime * 0.8));
+
+        const pr = Math.round(255 + (previewWaveR - 255) * amp);
+        const pg = Math.round(255 + (previewWaveG - 255) * amp);
+        const pb = Math.round(255 + (previewWaveB - 255) * amp);
+
+        const haloR = baseR + 28 + amp * 26;
+        const halo = pCtx.createRadialGradient(cx, cy, baseR * 0.7, cx, cy, haloR);
+        halo.addColorStop(0, `rgba(${pr}, ${pg}, ${pb}, 0.42)`);
+        halo.addColorStop(0.6, `rgba(${pr}, ${pg}, ${pb}, 0.14)`);
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        pCtx.fillStyle = halo;
+        pCtx.beginPath();
+        pCtx.arc(cx, cy, haloR, 0, Math.PI * 2);
+        pCtx.fill();
+
+        const rings = 4;
+        for (let k = 0; k < rings; k++) {
+          const ringR = baseR + 6 + k * 9 + amp * (6 + k * 4);
+          pCtx.strokeStyle = `rgba(${pr}, ${pg}, ${pb}, ${(0.72 - k * 0.14).toFixed(2)})`;
+          pCtx.lineWidth = 1.8 - k * 0.22;
+          pCtx.beginPath();
+          const pts = 56;
+          for (let p = 0; p <= pts; p++) {
+            const th = (p / pts) * Math.PI * 2;
+            const wave = Math.sin(th * 3 + pTime * 1.2 + k * 0.9) * (2.2 + amp * 3.8) +
+                         Math.cos(th * 5 - pTime * 0.9) * (1.2 + amp * 2.5);
+            const x = cx + Math.cos(th) * (ringR + wave);
+            const y = cy + Math.sin(th) * (ringR + wave);
+            if (p === 0) pCtx.moveTo(x, y);
+            else pCtx.lineTo(x, y);
+          }
+          pCtx.closePath();
+          pCtx.stroke();
+        }
+      }
+      requestAnimationFrame(drawKaraokePreviewWaves);
+      setTimeout(() => { syncKaraokeOpacityPreview(); }, 250);
+    }
+
     // Accent Color System & Custom Palette Picker (with smooth 60 FPS RGB morphing in adaptive mode)
     let currentAccentRgb = null;
     let accentTransitionRafId = null;
@@ -9592,14 +9774,16 @@
       }
     } catch (e) {}
 
-    // Docs dialog
+    // Version labels & Docs dialog
+    if (typeof window.syncAppVersionDom === 'function') window.syncAppVersionDom();
     const docsDialog = document.getElementById('mcore-docs-dialog');
     document.getElementById('open-mcore-docs-btn')?.addEventListener('click', () => docsDialog?.classList.add('active'));
     document.getElementById('mcore-docs-close-btn')?.addEventListener('click', () => docsDialog?.classList.remove('active'));
 
     // AI spec download
     document.getElementById('download-ai-spec-btn')?.addEventListener('click', () => {
-      const txt = 'M-Core Engine & .oump3 Specification\nAuthor: oulan1 (neketke24@gmail.com)\n\nPure Vanilla HTML5/CSS3/Web Audio API PWA for GitHub Pages.';
+      const ver = window.OUMUSIC_VERSION || '2.7.63';
+      const txt = `M-Core Engine & .oump3 Specification\nVersion: v${ver}\nAuthor: oulan1 (neketke24@gmail.com)\n\nPure Vanilla HTML5/CSS3/Web Audio API PWA for GitHub Pages.`;
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' }));
       a.download = 'M-Core_Spec.txt';
@@ -10799,6 +10983,9 @@
       }
       if (tab === 'storage' && typeof window.refreshStorageManagementUI === 'function') {
         window.refreshStorageManagementUI();
+      }
+      if (tab === 'appearance' && typeof window.syncKaraokeOpacityPreview === 'function') {
+        window.syncKaraokeOpacityPreview();
       }
     });
   });
