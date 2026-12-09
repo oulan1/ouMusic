@@ -902,32 +902,34 @@ html, body {
 
 #fs-repeat-btn.active-all {
   color: var(--md-sys-color-primary) !important;
-  background: rgba(139, 92, 246, 0.18);
-  border-radius: 50%;
-  box-shadow: 0 0 14px var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent);
+  border-radius: 24px;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
   position: relative;
 }
 
 #fs-repeat-btn.active-one {
   color: var(--md-sys-color-primary) !important;
-  background: rgba(139, 92, 246, 0.25);
-  border-radius: 50%;
-  box-shadow: 0 0 16px var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent);
+  border-color: var(--md-sys-color-primary);
+  border-radius: 24px;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--md-sys-color-primary) 60%, transparent);
   position: relative;
 }
 
 #fs-repeat-btn.active-one::after {
   content: '1';
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 5px;
+  right: 11px;
   font-size: 9px;
   font-weight: 900;
   background: var(--md-sys-color-primary);
   color: #FFFFFF;
   border-radius: 50%;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   display: flex;
   align-items: center;
   justify-content: center;

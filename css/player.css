@@ -414,7 +414,7 @@
 .lyrics-overlay {
   position: fixed;
   inset: 0;
-  background: radial-gradient(ellipse at 35% 35%, #0e2438 0%, #091724 60%, #040810 100%);
+  background: radial-gradient(ellipse at 35% 35%, rgba(14, 36, 56, 0.86) 0%, rgba(9, 23, 36, 0.90) 60%, rgba(4, 8, 16, 0.95) 100%);
   z-index: 70;
   display: flex;
   flex-direction: column;

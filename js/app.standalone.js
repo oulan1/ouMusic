@@ -4265,17 +4265,21 @@
 
     const repeatBtn = document.getElementById('fs-repeat-btn');
     repeatBtn?.addEventListener('click', () => {
+      repeatBtn.classList.add('player-tool-pill');
+      repeatBtn.classList.remove('icon-btn');
       if (repeatMode === 'none') {
         repeatMode = 'all';
-        repeatBtn.className = 'icon-btn active-all';
+        repeatBtn.classList.add('active-all');
+        repeatBtn.classList.remove('active-one');
         repeatBtn.setAttribute('title', 'Повтор: весь плейлист');
       } else if (repeatMode === 'all') {
         repeatMode = 'one';
-        repeatBtn.className = 'icon-btn active-one';
+        repeatBtn.classList.remove('active-all');
+        repeatBtn.classList.add('active-one');
         repeatBtn.setAttribute('title', 'Повтор: один трек');
       } else {
         repeatMode = 'none';
-        repeatBtn.className = 'icon-btn';
+        repeatBtn.classList.remove('active-all', 'active-one');
         repeatBtn.setAttribute('title', 'Повтор выключен');
       }
     });
@@ -5285,7 +5289,8 @@
     // Expose state for automated verification
     window._coverWaveState = {
       get smoothBass() { return smoothBass; },
-      get smoothVol() { return smoothVol; }
+      get smoothVol() { return smoothVol; },
+      get waveTime() { return waveTime; }
     };
 
     let lastCoverRenderTime = 0;
@@ -5298,12 +5303,13 @@
       if (now && now - lastCoverRenderTime < minInterval) return;
       lastCoverRenderTime = now || 0;
 
-      // Only draw when fullscreen player is active and lyrics overlay is closed
+      // Only draw when fullscreen player is active; pause behind opaque mobile karaoke, keep animating behind PC translucent karaoke
       if (!fsPlayer || !fsPlayer.classList.contains('active')) {
         return;
       }
       const lyricsOverlay = document.getElementById('lyrics-overlay');
-      if (lyricsOverlay && lyricsOverlay.classList.contains('active')) {
+      const isLyricsOpen = !!(lyricsOverlay && lyricsOverlay.classList.contains('active'));
+      if (isLyricsOpen && window.innerWidth <= 860) {
         return;
       }
       if (document.hidden) {
@@ -5364,10 +5370,12 @@
 
       ctx.save();
 
+      const isDesktopKaraoke = isLyricsOpen && window.innerWidth > 860;
+
       // 1. Soft Breathing Ambient Halo (compact and delicate)
-      if (amp > 0.05) {
-        const haloRadius = coverRadius + 6 + amp * 38;
-        const haloAlpha = Math.min(0.24, amp * 0.24);
+      if (amp > 0.05 || isDesktopKaraoke) {
+        const haloRadius = coverRadius + 6 + amp * 38 + (isDesktopKaraoke ? 14 : 0);
+        const haloAlpha = Math.min(isDesktopKaraoke ? 0.34 : 0.24, Math.max(isDesktopKaraoke ? 0.14 : 0, amp * (isDesktopKaraoke ? 0.34 : 0.24)));
         const grad = ctx.createRadialGradient(cx, cy, coverRadius * 0.92, cx, cy, haloRadius);
         grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${haloAlpha})`);
         grad.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, ${haloAlpha * 0.28})`);
@@ -5388,9 +5396,12 @@
         const dynamicExpand = amp * (14 + k * 14) + smoothBass * (12 + k * 8);
         const ringBase = coverRadius + baseOffset + dynamicExpand;
 
-        const ringAlpha = (0.12 + amp * 0.65) * (1 - k * 0.16);
-        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${Math.max(0.08, ringAlpha)})`;
-        ctx.lineWidth = 1.3 + amp * 1.5 - k * 0.18;
+        const baseRingAlpha = (0.12 + amp * 0.65) * (1 - k * 0.16);
+        const ringAlpha = isDesktopKaraoke
+          ? Math.min(0.92, Math.max(0.28, baseRingAlpha * 1.45))
+          : Math.max(0.08, baseRingAlpha);
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${ringAlpha})`;
+        ctx.lineWidth = (1.3 + amp * 1.5 - k * 0.18) * (isDesktopKaraoke ? 1.25 : 1);
         ctx.beginPath();
 
         const points = 72;
@@ -5480,7 +5491,8 @@
       // Expose state for telemetry & verification tests
       window._waveState = {
         get smoothBass() { return smoothBass; },
-        get smoothMid() { return smoothMid; }
+        get smoothMid() { return smoothMid; },
+        get angle() { return angle; }
       };
 
       let lastWaveFpsTime = 0;
@@ -5493,15 +5505,18 @@
         if (now && now - lastWaveFpsTime < minInterval) return;
         lastWaveFpsTime = now || 0;
 
-        // Mobile performance throttling:
-        // Do not draw when wave screen is hidden, or player/lyrics overlay is open, or tab is hidden
+        // Performance throttling:
+        // Draw only when wave screen is active; pause when fullscreen player covers it, or behind opaque mobile karaoke
         const waveScreen = document.getElementById('screen-wave');
         if (!waveScreen || !waveScreen.classList.contains('active') || document.hidden) {
           return;
         }
         const fsPlayer = document.getElementById('fullscreen-player');
         const lyricsOverlay = document.getElementById('lyrics-overlay');
-        if ((fsPlayer && fsPlayer.classList.contains('active')) || (lyricsOverlay && lyricsOverlay.classList.contains('active'))) {
+        if (fsPlayer && fsPlayer.classList.contains('active')) {
+          return;
+        }
+        if (lyricsOverlay && lyricsOverlay.classList.contains('active') && window.innerWidth <= 860) {
           return;
         }
 
@@ -7847,7 +7862,12 @@
           g = parseInt(h.substring(2, 4), 16) || g;
           b = parseInt(h.substring(4, 6), 16) || b;
         }
-        const fullCoverBg = `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, 0.95) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, 0.96) 45%, #0C0D12 85%, #08090C 100%)`;
+        const fsActive = !!document.getElementById('fullscreen-player')?.classList.contains('active');
+        const waveActive = !!document.getElementById('screen-wave')?.classList.contains('active');
+        const keepTranslucentWaveLayer = window.innerWidth > 860 && (fsActive || waveActive);
+        const fullCoverBg = keepTranslucentWaveLayer
+          ? `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, 0.84) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, 0.88) 48%, rgba(12, 13, 18, 0.93) 85%, rgba(8, 9, 12, 0.96) 100%)`
+          : `linear-gradient(180deg, rgba(${Math.round(r * 0.42)}, ${Math.round(g * 0.42)}, ${Math.round(b * 0.46)}, 0.95) 0%, rgba(${Math.round(r * 0.22)}, ${Math.round(g * 0.22)}, ${Math.round(b * 0.25)}, 0.96) 45%, #0C0D12 85%, #08090C 100%)`;
         if (overlayEl) {
           overlayEl.style.background = fullCoverBg;
         }
@@ -9677,15 +9697,23 @@
       }
     }
 
-    // Artist awards & showcase display
+    // Artist awards & showcase display (shown only for monthly winners or verified artists)
+    const hasWins = !!(artistRecord && artistRecord.monthlyWins > 0);
+    const showAwardsCard = hasWins || isVer;
+    const awardsCard = document.getElementById('artist-awards-card');
+    if (awardsCard) {
+      awardsCard.style.display = showAwardsCard ? 'flex' : 'none';
+    }
     const winsCont = document.getElementById('artist-month-wins-container');
     if (winsCont) {
-      if (artistRecord && artistRecord.monthlyWins > 0) {
+      if (!showAwardsCard) {
+        winsCont.innerHTML = '';
+      } else if (hasWins) {
         const w = artistRecord.monthlyWins;
         const word = w === 1 ? 'раз' : (w >= 2 && w <= 4 ? 'раза' : 'раз');
         winsCont.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 9999px; background: rgba(245, 158, 11, 0.2); border: 1px solid rgba(251, 191, 36, 0.42); font-size: 0.8rem; font-weight: 750; color: #FDE68A;">Победитель треков месяца: ${w} ${word}</span>`;
       } else {
-        winsCont.innerHTML = `<span style="font-size: 0.82rem; color: rgba(255, 255, 255, 0.7);">Артист каталога ouMusic</span>`;
+        winsCont.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 9999px; background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(129, 140, 248, 0.42); font-size: 0.8rem; font-weight: 750; color: #C7D2FE;">Официальный верифицированный артист</span>`;
       }
     }
 
