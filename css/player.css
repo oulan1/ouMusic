@@ -28,19 +28,27 @@
   border-color: rgba(255, 255, 255, 0.12);
 }
 
+.mini-player-progress-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 25;
+}
+
 .mini-player-progress-container {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   height: 16px;
-  border-radius: 9999px 9999px 0 0;
-  overflow: hidden;
   cursor: ew-resize;
   z-index: 25;
   display: flex;
   align-items: flex-start;
   touch-action: none;
+  pointer-events: auto;
 }
 
 .mini-player-progress-bar {

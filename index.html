@@ -26,16 +26,16 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="ouMusic — прогрессивный музыкальный сервис на веб-движке M-Core">
   <title>ouMusic</title>
-  <script src="js/core/version.js?v=2.7.64"></script>
+  <script src="js/core/version.js?v=2.7.65"></script>
 
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="assets/oumusic.png">
 
   <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=2.7.64">
-  <link rel="stylesheet" href="css/main.css?v=2.7.64">
-  <link rel="stylesheet" href="css/components.css?v=2.7.64">
-  <link rel="stylesheet" href="css/player.css?v=2.7.64">
+  <link rel="stylesheet" href="css/tokens.css?v=2.7.65">
+  <link rel="stylesheet" href="css/main.css?v=2.7.65">
+  <link rel="stylesheet" href="css/components.css?v=2.7.65">
+  <link rel="stylesheet" href="css/player.css?v=2.7.65">
 
   <!-- Local JSZip bundle for 100% offline & fast .oump3/.oulist packaging, with CDN fallback -->
   <script src="js/vendor/jszip.min.js"></script>
@@ -1730,7 +1730,9 @@
 
       <!-- Mini Player Capsule / Dock -->
       <div class="mini-player" id="mini-player" style="display: none;">
-        <div class="mini-player-progress-container" id="mini-progress-container" title="Перемотка трека"><div class="mini-player-progress-bar" id="mini-progress-bar"></div></div>
+        <div class="mini-player-progress-clip">
+          <div class="mini-player-progress-container" id="mini-progress-container" title="Перемотка трека"><div class="mini-player-progress-bar" id="mini-progress-bar"></div></div>
+        </div>
         <div class="mini-cover">
           <img id="mini-cover-img" src="assets/oumusic.png" alt="Cover">
         </div>
@@ -2949,8 +2951,8 @@
   <!-- Universal Standalone Script: runs on file://, http:// and https:// without CORS blocks -->
   <script src="js/vendor/qrcode.min.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
-  <script src="js/core/sync.js?v=2.7.64"></script>
-  <script src="tracks/catalog.js?v=2.7.64"></script>
-  <script src="js/app.standalone.js?v=2.7.64"></script>
+  <script src="js/core/sync.js?v=2.7.65"></script>
+  <script src="tracks/catalog.js?v=2.7.65"></script>
+  <script src="js/app.standalone.js?v=2.7.65"></script>
 </body>
 </html>

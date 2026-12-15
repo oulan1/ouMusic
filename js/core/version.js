@@ -1,5 +1,5 @@
 (function (globalScope) {
-  const APP_VERSION = '2.7.64';
+  const APP_VERSION = '2.7.65';
   const APP_BUILD = 'r1';
 
   globalScope.OUMUSIC_VERSION = APP_VERSION;
