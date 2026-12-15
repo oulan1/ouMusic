@@ -10,3 +10,4 @@
 oulan1 - none - none - 1 - 3
 M-Core - none - none - 1 - 5
 Sqwore - none - none - 1 - 1
+HOYO - MiX - none - none - 0 - 0
