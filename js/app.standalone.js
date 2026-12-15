@@ -798,6 +798,9 @@
       this.softGainNode = null;
       this.masterGainNode = null;
       this.analyserNode = null;
+      this.masterVolume = this._loadSavedMasterVolume();
+      this.isMuted = this._loadSavedMuted();
+      this._lastUnmutedVolume = this.masterVolume > 0 ? this.masterVolume : 1.0;
 
       this.currentTrack = null;
       this.isPlaying = false;
@@ -845,6 +848,85 @@
       } catch (e) {
         return 0;
       }
+    }
+
+    _loadSavedMasterVolume() {
+      try {
+        const raw = localStorage.getItem('oumusic_master_volume');
+        if (raw !== null) {
+          const parsed = parseFloat(raw);
+          if (Number.isFinite(parsed)) {
+            return Math.max(0, Math.min(1, parsed / 100));
+          }
+        }
+      } catch (e) {}
+      return 1.0;
+    }
+
+    _loadSavedMuted() {
+      try {
+        return localStorage.getItem('oumusic_master_muted') === 'true';
+      } catch (e) {
+        return false;
+      }
+    }
+
+    _getEffectiveMasterGain() {
+      return this.isMuted ? 0 : Math.max(0, Math.min(1, this.masterVolume));
+    }
+
+    getMasterVolumePercent() {
+      return Math.round(this._getEffectiveMasterGain() * 100);
+    }
+
+    _applyMasterGainNode() {
+      if (this.masterGainNode && this.audioCtx) {
+        try {
+          const t = this.audioCtx.currentTime;
+          const target = this._getEffectiveMasterGain();
+          this.masterGainNode.gain.cancelScheduledValues(t);
+          this.masterGainNode.gain.setTargetAtTime(target, t, 0.012);
+        } catch (e) {}
+      }
+    }
+
+    setMasterVolumePercent(percent) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+      const ratio = pct / 100;
+      this.masterVolume = ratio;
+      this.isMuted = pct <= 0;
+      if (ratio > 0) {
+        this._lastUnmutedVolume = ratio;
+        try { localStorage.setItem('oumusic_last_unmuted_volume', String(ratio)); } catch (e) {}
+      }
+      try {
+        localStorage.setItem('oumusic_master_volume', String(pct));
+        localStorage.setItem('oumusic_master_muted', this.isMuted ? 'true' : 'false');
+      } catch (e) {}
+      this._applyMasterGainNode();
+      return this.getMasterVolumePercent();
+    }
+
+    toggleMute() {
+      if (this.isMuted || this.masterVolume <= 0) {
+        let restore = this._lastUnmutedVolume;
+        try {
+          const savedLast = parseFloat(localStorage.getItem('oumusic_last_unmuted_volume') || '');
+          if (Number.isFinite(savedLast) && savedLast > 0) restore = savedLast;
+        } catch (e) {}
+        this.isMuted = false;
+        this.masterVolume = Math.max(0.1, Math.min(1, restore || 1.0));
+      } else {
+        this._lastUnmutedVolume = this.masterVolume;
+        try { localStorage.setItem('oumusic_last_unmuted_volume', String(this.masterVolume)); } catch (e) {}
+        this.isMuted = true;
+      }
+      try {
+        localStorage.setItem('oumusic_master_volume', String(Math.round(this.masterVolume * 100)));
+        localStorage.setItem('oumusic_master_muted', this.isMuted ? 'true' : 'false');
+      } catch (e) {}
+      this._applyMasterGainNode();
+      return this.getMasterVolumePercent();
     }
 
     _accumulatePlayTick() {
@@ -974,6 +1056,7 @@
 
       // Master Gain & Analyser
       this.masterGainNode = ctx.createGain();
+      this.masterGainNode.gain.setValueAtTime(this._getEffectiveMasterGain(), ctx.currentTime);
       this.analyserNode = ctx.createAnalyser();
       this.analyserNode.fftSize = 256;
 
@@ -4149,6 +4232,7 @@
       mini.addEventListener('click', (e) => {
         if (
           e.target.closest('button') ||
+          e.target.closest('#mini-volume-wrap') ||
           e.target.closest('#mini-progress-container') ||
           (window._suppressMiniExpandUntil && Date.now() < window._suppressMiniExpandUntil)
         ) {
@@ -4253,6 +4337,167 @@
     const toggleHandler = () => engine.togglePlay();
     document.getElementById('mini-play-btn')?.addEventListener('click', toggleHandler);
     document.getElementById('fs-play-btn')?.addEventListener('click', toggleHandler);
+
+    // SoundCloud-Style Master Volume Mixer on Mini Player
+    (function initMiniVolumeControl() {
+      const wrap = document.getElementById('mini-volume-wrap');
+      const btn = document.getElementById('mini-volume-btn');
+      const popover = document.getElementById('mini-volume-popover');
+      const sliderHit = document.getElementById('mini-volume-slider-hit');
+      const track = document.getElementById('mini-volume-track');
+      const fill = document.getElementById('mini-volume-fill');
+      const thumb = document.getElementById('mini-volume-thumb');
+      const pctLabel = document.getElementById('mini-volume-pct');
+      const iconUse = document.getElementById('mini-volume-icon-use');
+      if (!wrap || !btn || !popover || !sliderHit || !track) return;
+
+      let hoverCloseTimer = null;
+      let isHovering = false;
+      let isPinned = false;
+      let isDragging = false;
+      let lastPointerType = 'mouse';
+
+      function renderVolumeUI(pct) {
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        if (fill) fill.style.height = `${clamped}%`;
+        if (thumb) thumb.style.bottom = `${clamped}%`;
+        if (pctLabel) pctLabel.textContent = `${clamped}%`;
+        sliderHit.setAttribute('aria-valuenow', String(clamped));
+        btn.title = clamped === 0 ? 'Звук выключен (нажмите чтобы включить)' : `Громкость: ${clamped}%`;
+        wrap.classList.toggle('is-muted', clamped === 0);
+        if (iconUse) {
+          const href = clamped === 0 ? '#icon-volume-mute' : (clamped < 50 ? '#icon-volume-low' : '#icon-volume-high');
+          iconUse.setAttribute('href', href);
+        }
+      }
+
+      function setOpen(open, pinned = isPinned) {
+        if (hoverCloseTimer) {
+          clearTimeout(hoverCloseTimer);
+          hoverCloseTimer = null;
+        }
+        isPinned = !!pinned && !!open;
+        popover.classList.toggle('open', !!open);
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+
+      function scheduleHoverClose() {
+        if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+        hoverCloseTimer = setTimeout(() => {
+          if (!isHovering && !isDragging && !isPinned) {
+            setOpen(false, false);
+          }
+        }, 180);
+      }
+
+      function applyVolumePercent(pct) {
+        const applied = engine.setMasterVolumePercent(pct);
+        renderVolumeUI(applied);
+      }
+      window.setAppMasterVolume = applyVolumePercent;
+
+      function updateVolumeFromClientY(clientY) {
+        const rect = track.getBoundingClientRect();
+        if (!rect || rect.height <= 0) return;
+        const ratio = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+        applyVolumePercent(Math.round(ratio * 100));
+      }
+
+      renderVolumeUI(engine.getMasterVolumePercent());
+
+      wrap.addEventListener('pointerenter', (e) => {
+        lastPointerType = e.pointerType || 'mouse';
+        if (lastPointerType === 'touch') return;
+        isHovering = true;
+        setOpen(true, isPinned);
+      });
+
+      wrap.addEventListener('pointerleave', (e) => {
+        if ((e.pointerType || 'mouse') === 'touch') return;
+        isHovering = false;
+        scheduleHoverClose();
+      });
+
+      btn.addEventListener('pointerdown', (e) => {
+        lastPointerType = e.pointerType || 'mouse';
+        e.stopPropagation();
+      });
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (lastPointerType === 'touch' || !popover.classList.contains('open')) {
+          if (!popover.classList.contains('open')) {
+            setOpen(true, true);
+          } else {
+            const nextPct = engine.toggleMute();
+            renderVolumeUI(nextPct);
+          }
+          return;
+        }
+        const nextPct = engine.toggleMute();
+        renderVolumeUI(nextPct);
+      });
+
+      sliderHit.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        isDragging = true;
+        sliderHit.classList.add('dragging');
+        setOpen(true, isPinned);
+        updateVolumeFromClientY(e.clientY);
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        updateVolumeFromClientY(e.clientY);
+      });
+
+      const finishVolDrag = () => {
+        if (!isDragging) return;
+        isDragging = false;
+        sliderHit.classList.remove('dragging');
+        if (!isHovering && !isPinned) {
+          scheduleHoverClose();
+        }
+      };
+      window.addEventListener('pointerup', finishVolDrag);
+      window.addEventListener('pointercancel', finishVolDrag);
+
+      wrap.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(true, isPinned);
+        const step = e.deltaY < 0 ? 5 : -5;
+        applyVolumePercent(engine.getMasterVolumePercent() + step);
+        if (!isHovering && !isPinned) scheduleHoverClose();
+      }, { passive: false });
+
+      sliderHit.addEventListener('keydown', (e) => {
+        const cur = engine.getMasterVolumePercent();
+        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          applyVolumePercent(cur + 5);
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          applyVolumePercent(cur - 5);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          applyVolumePercent(0);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          applyVolumePercent(100);
+        } else if (e.key === 'Escape') {
+          setOpen(false, false);
+        }
+      });
+
+      document.addEventListener('pointerdown', (e) => {
+        if (!wrap.contains(e.target) && popover.classList.contains('open')) {
+          isHovering = false;
+          setOpen(false, false);
+        }
+      });
+    })();
 
     engine.onPlayStateChange = (playing) => {
       const icon = playing ? '#icon-pause' : '#icon-play';
@@ -11525,7 +11770,8 @@
             clearInterval(recapFadeTimer);
             return;
           }
-          nextAudio.volume = Math.min(0.55, (upStep / 14) * 0.55);
+          const maxPreviewVol = 0.55 * (typeof engine !== 'undefined' && engine._getEffectiveMasterGain ? engine._getEffectiveMasterGain() : 1);
+          nextAudio.volume = Math.min(maxPreviewVol, (upStep / 14) * maxPreviewVol);
           if (upStep >= 14) clearInterval(recapFadeTimer);
         }, 50);
 

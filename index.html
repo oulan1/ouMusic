@@ -26,16 +26,16 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="ouMusic — прогрессивный музыкальный сервис на веб-движке M-Core">
   <title>ouMusic</title>
-  <script src="js/core/version.js?v=2.7.63"></script>
+  <script src="js/core/version.js?v=2.7.64"></script>
 
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="assets/oumusic.png">
 
   <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=2.7.63">
-  <link rel="stylesheet" href="css/main.css?v=2.7.63">
-  <link rel="stylesheet" href="css/components.css?v=2.7.63">
-  <link rel="stylesheet" href="css/player.css?v=2.7.63">
+  <link rel="stylesheet" href="css/tokens.css?v=2.7.64">
+  <link rel="stylesheet" href="css/main.css?v=2.7.64">
+  <link rel="stylesheet" href="css/components.css?v=2.7.64">
+  <link rel="stylesheet" href="css/player.css?v=2.7.64">
 
   <!-- Local JSZip bundle for 100% offline & fast .oump3/.oulist packaging, with CDN fallback -->
   <script src="js/vendor/jszip.min.js"></script>
@@ -280,6 +280,11 @@
       <!-- Volume High -->
       <symbol id="icon-volume-high" viewBox="0 0 24 24">
         <path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+      </symbol>
+
+      <!-- Volume Low / Medium -->
+      <symbol id="icon-volume-low" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/>
       </symbol>
 
       <!-- Volume Mute -->
@@ -1734,6 +1739,21 @@
           <div class="mini-artist" id="mini-artist">M-Core Engine</div>
         </div>
         <div class="mini-controls">
+          <div class="mini-volume-wrap" id="mini-volume-wrap">
+            <div class="mini-volume-popover" id="mini-volume-popover" role="dialog" aria-label="Микшер громкости">
+              <div class="mini-volume-pct" id="mini-volume-pct">100%</div>
+              <div class="mini-volume-slider-hit" id="mini-volume-slider-hit" role="slider" aria-label="Уровень громкости" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" tabindex="0">
+                <div class="mini-volume-track" id="mini-volume-track">
+                  <div class="mini-volume-fill" id="mini-volume-fill" style="height: 100%;"></div>
+                  <div class="mini-volume-thumb" id="mini-volume-thumb" style="bottom: 100%;"></div>
+                </div>
+              </div>
+              <div class="mini-volume-arrow" aria-hidden="true"></div>
+            </div>
+            <button class="icon-btn" id="mini-volume-btn" type="button" title="Громкость: 100%" aria-label="Громкость" aria-expanded="false">
+              <svg class="svg-icon"><use id="mini-volume-icon-use" href="#icon-volume-high"></use></svg>
+            </button>
+          </div>
           <button class="icon-btn" id="mini-like-btn" title="Лайк">
             <svg class="svg-icon"><use href="#icon-heart"></use></svg>
           </button>
@@ -2929,8 +2949,8 @@
   <!-- Universal Standalone Script: runs on file://, http:// and https:// without CORS blocks -->
   <script src="js/vendor/qrcode.min.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
-  <script src="js/core/sync.js?v=2.7.63"></script>
-  <script src="tracks/catalog.js?v=2.7.63"></script>
-  <script src="js/app.standalone.js?v=2.7.63"></script>
+  <script src="js/core/sync.js?v=2.7.64"></script>
+  <script src="tracks/catalog.js?v=2.7.64"></script>
+  <script src="js/app.standalone.js?v=2.7.64"></script>
 </body>
 </html>

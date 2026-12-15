@@ -1,7 +1,7 @@
 try {
   importScripts('./js/core/version.js');
 } catch (e) {}
-const CACHE_NAME = (typeof self !== 'undefined' && self.OUMUSIC_CACHE_NAME) || 'oumusic-shell-v2.7.63-r1';
+const CACHE_NAME = (typeof self !== 'undefined' && self.OUMUSIC_CACHE_NAME) || 'oumusic-shell-v2.7.64-r1';
 
 const APP_SHELL_ASSETS = [
   './',

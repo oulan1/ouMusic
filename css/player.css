@@ -14,7 +14,7 @@
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border-radius: 9999px;
-  overflow: hidden;
+  overflow: visible;
   display: flex;
   align-items: center;
   padding: 0 16px 0 10px;
@@ -34,6 +34,8 @@
   left: 0;
   right: 0;
   height: 16px;
+  border-radius: 9999px 9999px 0 0;
+  overflow: hidden;
   cursor: ew-resize;
   z-index: 25;
   display: flex;
@@ -119,6 +121,166 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+/* SoundCloud-Style Vertical Master Volume Popover */
+.mini-volume-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-volume-popover {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%) translateY(6px) scale(0.96);
+  width: 42px;
+  padding: 9px 0 12px 0;
+  border-radius: 10px;
+  background: #1C1D24;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72), 0 0 16px color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 60;
+  transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  user-select: none;
+}
+
+/* Invisible hover bridge between volume icon and popover */
+.mini-volume-popover::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: 100%;
+  height: 16px;
+}
+
+.mini-volume-popover.open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
+.mini-volume-arrow {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%) rotate(45deg);
+  width: 9px;
+  height: 9px;
+  background: #1C1D24;
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+.mini-volume-pct {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.8);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mini-volume-slider-hit {
+  width: 28px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+.mini-volume-track {
+  position: relative;
+  width: 4px;
+  height: 92px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.mini-volume-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 100%;
+  border-radius: 9999px;
+  background: #F4F4F6;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--md-sys-color-primary) 35%, rgba(255, 255, 255, 0.25));
+}
+
+.mini-volume-thumb {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translate(-50%, 50%);
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #1C1D24;
+  border: 2px solid #F4F4F6;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.78);
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+
+.mini-volume-slider-hit:hover .mini-volume-thumb,
+.mini-volume-slider-hit.dragging .mini-volume-thumb,
+.mini-volume-slider-hit:focus-visible .mini-volume-thumb {
+  transform: translate(-50%, 50%) scale(1.18);
+  border-color: var(--md-sys-color-primary);
+}
+
+.mini-volume-wrap.is-muted #mini-volume-btn {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+[data-theme="light"] .mini-volume-popover,
+[data-theme="light"] .mini-volume-arrow {
+  background: #FFFFFF;
+  border-color: rgba(0, 0, 0, 0.14);
+}
+
+[data-theme="light"] .mini-volume-popover {
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
+}
+
+[data-theme="light"] .mini-volume-pct {
+  color: #1D1B20;
+}
+
+[data-theme="light"] .mini-volume-track {
+  background: rgba(0, 0, 0, 0.14);
+}
+
+[data-theme="light"] .mini-volume-fill {
+  background: var(--md-sys-color-primary);
+}
+
+[data-theme="light"] .mini-volume-thumb {
+  background: #FFFFFF;
+  border-color: var(--md-sys-color-primary);
+}
+
+@media (max-width: 480px) {
+  .mini-controls {
+    gap: 2px;
+  }
+  .mini-controls .icon-btn {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 /* Fullscreen Player (Deep Sleek Modern Dark Aesthetics) */
