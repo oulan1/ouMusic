@@ -67,6 +67,40 @@
     "updatedAt": "2026-12-09T18:29:11.616611+00:00"
   },
   {
+    "id": "og_buda_на_рожке_и_на_мне",
+    "filename": "OG Buda - На Рожке и На Мне.oump3",
+    "title": "На Рожке и На Мне",
+    "artist": "OG Buda",
+    "genres": [
+      "Trap",
+      "Hip-Hop",
+      "Detroit Rap"
+    ],
+    "categories": [
+      "lang:ru",
+      "mood:energy",
+      "mood:workout",
+      "era:2020s",
+      "mood:road",
+      "mood:rest"
+    ],
+    "duration": 209,
+    "releaseYear": 2024,
+    "hasLyrics": true,
+    "hasWordSync": false,
+    "isExplicit": true,
+    "explicit": true,
+    "hasInstrumental": true,
+    "hasStudioInstrumental": true,
+    "aiFact": "Холодный детройт-бит с плотным басом и расслабленной подачей. Уверенный ночной флекс на грани дерзости и меланхолии.",
+    "storageRepo": "oulan1/music-1",
+    "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/og_buda_%D0%BD%D0%B0_%D1%80%D0%BE%D0%B6%D0%BA%D0%B5_%D0%B8_%D0%BD%D0%B0_%D0%BC%D0%BD%D0%B5.jpg",
+    "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/OG%20Buda%20-%20%D0%9D%D0%B0%20%D0%A0%D0%BE%D0%B6%D0%BA%D0%B5%20%D0%B8%20%D0%9D%D0%B0%20%D0%9C%D0%BD%D0%B5.oump3",
+    "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/OG%20Buda%20-%20%D0%9D%D0%B0%20%D0%A0%D0%BE%D0%B6%D0%BA%D0%B5%20%D0%B8%20%D0%9D%D0%B0%20%D0%9C%D0%BD%D0%B5.oump3",
+    "size": 17086429,
+    "updatedAt": "2026-12-15T17:11:05.050701+00:00"
+  },
+  {
     "id": "semmmyq,_shinra_untitled",
     "filename": "semmmyq, shinra - untitled.oump3",
     "title": "untitled",
