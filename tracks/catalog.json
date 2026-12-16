@@ -1,38 +1,5 @@
 [
   {
-    "id": "link_up_hoyo_mix",
-    "filename": "Link Up - HOYO - MiX.oump3",
-    "title": "HOYO - MiX",
-    "artist": "Link Up",
-    "genres": [
-      "Pop",
-      "Electronic",
-      "Indie"
-    ],
-    "categories": [
-      "lang:en",
-      "mood:energy",
-      "mood:workout",
-      "mood:road",
-      "era:2020s"
-    ],
-    "duration": 188,
-    "releaseYear": 2026,
-    "hasLyrics": true,
-    "hasWordSync": false,
-    "isExplicit": false,
-    "explicit": false,
-    "hasInstrumental": true,
-    "hasStudioInstrumental": true,
-    "aiFact": "Упругий электро-бит на стыке рэпа и дарк-попа с ярким дуэтным вокалом. Заряжает неоновым драйвом и уличной эстетикой ночного города.",
-    "storageRepo": "oulan1/music-1",
-    "coverUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/covers/link_up_hoyo_mix.jpg",
-    "cdnUrl": "https://cdn.jsdelivr.net/gh/oulan1/music-1@main/tracks/Link%20Up%20-%20HOYO%20-%20MiX.oump3",
-    "fallbackUrl": "https://raw.githubusercontent.com/oulan1/music-1/main/tracks/Link%20Up%20-%20HOYO%20-%20MiX.oump3",
-    "size": 15206283,
-    "updatedAt": "2026-12-15T16:58:23.741742+00:00"
-  },
-  {
     "id": "lxner_n1ght_visi0n",
     "filename": "LXNER - n1ght visi0n.oump3",
     "title": "n1ght visi0n",
